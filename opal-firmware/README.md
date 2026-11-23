@@ -3,10 +3,11 @@
 Firmware for the Opal EMG wristband (ESP32-S3). Two ADS1298s sample 16 EMG
 channels. At boot the firmware reads the wearer's calibrated model from the
 `training` partition. The model scores 64 filter-bank log-power features per
-window, and the reject pipeline decides when a gesture commits. Each commit
-reaches the phone twice: as a BLE HID media key and as a notification on the
-band's settings service. The `phone-app` page uses that service to remap
-gestures and set sensitivity. Logs go to the USB-Serial-JTAG console.
+window, and the reject pipeline decides when a gesture latches. One latch, or
+the same gesture latching twice within 2 s, makes a command, held back if the
+IMU saw the arm moving hard. Each command reaches the phone twice: as a BLE HID
+media key and as a notification on the band's settings service. The
+`phone-app` page uses that service to remap commands and set sensitivity. Logs go to the USB-Serial-JTAG console.
 `src/main.rs` has the module-level docs.
 
 This build has no dashboard link and no calibration flow. To calibrate, flash a

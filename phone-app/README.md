@@ -5,13 +5,14 @@ It opens on a splash screen and a menu that shows whether the band is
 connected. From the menu:
 
 - **Calibration** guides the wearer through cues while the band fits its
-  model.
-- **Gesture Configuration** assigns gestures to media commands by dragging
-  gesture chips onto command boxes. Save writes the whole mapping to the
-  band's settings characteristic, and the boxes show what the band echoes
-  back. The tray offers only the gestures the band recognizes
-  (`calibration-flow::ACTIVE_CALIBRATION_GESTURES`); `GestureConfig.svelte`
-  marks where to widen it.
+  model, then offers practice: each command a few times, then 30 s of ordinary
+  movement to count false commands. The band sends no HID keys while the
+  practice runs.
+- **Gesture Configuration** assigns commands to media keys by dragging chips
+  onto key boxes. A command is one gesture or the same gesture twice. Save
+  writes the whole mapping to the band's settings characteristic, and the
+  boxes show what the band echoes back. The tray offers only the gestures the
+  band recognizes (`calibration-flow::ACTIVE_CALIBRATION_GESTURES`).
 - **Collect Data** streams raw EMG, checks electrode contact, and records
   song-guided sessions for upload.
 

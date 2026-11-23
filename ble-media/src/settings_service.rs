@@ -10,15 +10,21 @@
 //! ```text
 //! byte 0      sensitivity (0 low, 1 medium, 2 high)
 //! byte 1      binding count N, at most MAX_BINDINGS
-//! N x 3 bytes gesture (CalibrationGesture::index), media usage (u16 LE)
+//! N x 4 bytes gesture (CalibrationGesture::index), the same gesture again
+//!             for a double or NO_GESTURE for a single, media usage (u16 LE)
 //! ```
 //!
-//! Gesture event, notified on each commit:
+//! Gesture event, notified on each command, and on each atom latch while
+//! practising:
 //!
 //! ```text
-//! bytes 0-1   sequence (u16 LE, wraps), so a repeated gesture is a new event
-//! byte 2      gesture (CalibrationGesture::index)
-//! bytes 3-4   media usage sent (u16 LE)
+//! bytes 0-1   sequence (u16 LE, wraps), so a repeated event is a new one
+//! byte 2      kind (GestureEventKind): 0 command sent, 1 atom latched, 2
+//!             command held back by motion, 3 command with no key bound
+//! byte 3      gesture (CalibrationGesture::index)
+//! byte 4      the same gesture for a double, NO_GESTURE for a single or an
+//!             atom
+//! bytes 5-6   media usage (u16 LE), 0 when no key applies
 //! ```
 //!
 //! Calibration command, written with response. One byte of command, and a
@@ -26,7 +32,11 @@
 //!
 //! ```text
 //! 1 begin   2 class: cue start   3 cue end   4 fit   5 save   6 cancel
+//! 7 practice start   8 practice end
 //! ```
+//!
+//! While practising, commands still notify as gesture events but send no HID
+//! key.
 //!
 //! Calibration status, read and notified on change (CALIBRATION_STATUS_LEN):
 //!
@@ -97,13 +107,15 @@ pub const LEAD_OFF_VERSION: u8 = 2;
 pub const LEAD_OFF_CHANNELS: usize = 16;
 pub const LEAD_OFF_LEN: usize = 3 + 5 * LEAD_OFF_CHANNELS;
 
-/// More bindings than the band has gestures is a malformed record.
-pub const MAX_BINDINGS: usize = CalibrationGesture::ALL.len();
+/// A single and a double per gesture.
+pub const MAX_BINDINGS: usize = 2 * CalibrationGesture::ALL.len();
+/// The second-gesture byte of a single.
+pub const NO_GESTURE: u8 = u8::MAX;
 
 const SETTINGS_HEADER: usize = 2;
-const BINDING_BYTES: usize = 3;
+const BINDING_BYTES: usize = 4;
 pub const SETTINGS_MAX_LEN: usize = SETTINGS_HEADER + MAX_BINDINGS * BINDING_BYTES;
-pub const GESTURE_EVENT_LEN: usize = 5;
+pub const GESTURE_EVENT_LEN: usize = 7;
 
 pub const HEALTH_VERSION: u8 = 1;
 pub const MONITORED_TASKS: [&str; 8] = [
@@ -149,22 +161,34 @@ impl Sensitivity {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct GestureBinding {
+pub struct CommandBinding {
     pub gesture: CalibrationGesture,
+    pub double: bool,
     pub key: MediaKey,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BandSettings {
     pub sensitivity: Sensitivity,
-    pub bindings: Vec<GestureBinding>,
+    pub bindings: Vec<CommandBinding>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum GestureEventKind {
+    Command = 0,
+    Atom = 1,
+    HeldBack = 2,
+    Unbound = 3,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GestureEvent {
     pub sequence: u16,
+    pub kind: GestureEventKind,
     pub gesture: CalibrationGesture,
-    pub key: MediaKey,
+    pub double: bool,
+    pub key: Option<MediaKey>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -269,10 +293,18 @@ impl LeadOffSnapshot {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SettingsError {
-    Truncated { needed: usize, got: usize },
+    Truncated {
+        needed: usize,
+        got: usize,
+    },
     UnknownSensitivity(u8),
     TooManyBindings(u8),
     UnknownGesture(u8),
+    /// The second gesture of a binding is neither the first again nor NO_GESTURE.
+    MismatchedDouble {
+        first: u8,
+        second: u8,
+    },
     UnknownMediaUsage(u16),
     BadCalibrationCommand,
 }
@@ -288,6 +320,12 @@ impl core::fmt::Display for SettingsError {
                 write!(formatter, "{count} bindings, at most {MAX_BINDINGS}")
             }
             Self::UnknownGesture(index) => write!(formatter, "no gesture has index {index}"),
+            Self::MismatchedDouble { first, second } => {
+                write!(
+                    formatter,
+                    "a double of gesture {first} names gesture {second} second"
+                )
+            }
             Self::UnknownMediaUsage(usage) => {
                 write!(formatter, "no media key has usage {usage:#06x}")
             }
@@ -306,6 +344,7 @@ impl BandSettings {
         out.push(bindings.len() as u8);
         for binding in bindings {
             out.push(binding.gesture.index());
+            out.push(second_byte(binding.gesture, binding.double));
             out.extend_from_slice(&binding.key.usage().to_le_bytes());
         }
         out
@@ -331,11 +370,25 @@ impl BandSettings {
         let bindings = body[..needed]
             .chunks_exact(BINDING_BYTES)
             .map(|chunk| {
-                let gesture = CalibrationGesture::from_index(chunk[0])
-                    .ok_or(SettingsError::UnknownGesture(chunk[0]))?;
-                let usage = u16::from_le_bytes([chunk[1], chunk[2]]);
-                Ok(GestureBinding {
-                    gesture,
+                let gesture = |index: u8| {
+                    CalibrationGesture::from_index(index)
+                        .ok_or(SettingsError::UnknownGesture(index))
+                };
+                let usage = u16::from_le_bytes([chunk[2], chunk[3]]);
+                let first = gesture(chunk[0])?;
+                let double = match chunk[1] {
+                    NO_GESTURE => false,
+                    second if second == chunk[0] => true,
+                    second => {
+                        return Err(SettingsError::MismatchedDouble {
+                            first: chunk[0],
+                            second,
+                        })
+                    }
+                };
+                Ok(CommandBinding {
+                    gesture: first,
+                    double,
                     key: media_key(usage)?,
                 })
             })
@@ -350,14 +403,24 @@ impl BandSettings {
 impl GestureEvent {
     pub fn encode(&self) -> [u8; GESTURE_EVENT_LEN] {
         let [sequence_low, sequence_high] = self.sequence.to_le_bytes();
-        let [usage_low, usage_high] = self.key.usage().to_le_bytes();
+        let [usage_low, usage_high] = self.key.map_or(0, MediaKey::usage).to_le_bytes();
         [
             sequence_low,
             sequence_high,
+            self.kind as u8,
             self.gesture.index(),
+            second_byte(self.gesture, self.double),
             usage_low,
             usage_high,
         ]
+    }
+}
+
+fn second_byte(gesture: CalibrationGesture, double: bool) -> u8 {
+    if double {
+        gesture.index()
+    } else {
+        NO_GESTURE
     }
 }
 
@@ -385,6 +448,9 @@ pub enum CalibrationCommand {
     Save,
     /// Drop the session and go back to the stored model.
     Cancel,
+    /// Commands notify but send no HID key until practice ends.
+    PracticeStart,
+    PracticeEnd,
 }
 
 impl CalibrationCommand {
@@ -398,6 +464,8 @@ impl CalibrationCommand {
             [4] => Ok(Self::Fit),
             [5] => Ok(Self::Save),
             [6] => Ok(Self::Cancel),
+            [7] => Ok(Self::PracticeStart),
+            [8] => Ok(Self::PracticeEnd),
             _ => Err(SettingsError::BadCalibrationCommand),
         }
     }
@@ -410,6 +478,8 @@ impl CalibrationCommand {
             Self::Fit => ([4, 0], 1),
             Self::Save => ([5, 0], 1),
             Self::Cancel => ([6, 0], 1),
+            Self::PracticeStart => ([7, 0], 1),
+            Self::PracticeEnd => ([8, 0], 1),
         }
     }
 }
@@ -503,12 +573,14 @@ mod tests {
         BandSettings {
             sensitivity: Sensitivity::Medium,
             bindings: vec![
-                GestureBinding {
+                CommandBinding {
                     gesture: CalibrationGesture::WristRadialDeviation,
+                    double: true,
                     key: MediaKey::PlayPause,
                 },
-                GestureBinding {
+                CommandBinding {
                     gesture: CalibrationGesture::WristUlnarDeviation,
+                    double: false,
                     key: MediaKey::NextTrack,
                 },
             ],
@@ -521,7 +593,7 @@ mod tests {
     fn settings_encode_to_the_documented_layout() {
         assert_eq!(
             demo_settings().encode(),
-            [1, 2, 2, 0xCD, 0x00, 3, 0xB5, 0x00]
+            [1, 2, 2, 2, 0xCD, 0x00, 3, 0xFF, 0xB5, 0x00]
         );
     }
 
@@ -552,21 +624,29 @@ mod tests {
             BandSettings::parse(&[3, 0]),
             Err(SettingsError::UnknownSensitivity(3))
         );
+        let too_many = MAX_BINDINGS as u8 + 1;
         assert_eq!(
-            BandSettings::parse(&[1, 6]),
-            Err(SettingsError::TooManyBindings(6))
+            BandSettings::parse(&[1, too_many]),
+            Err(SettingsError::TooManyBindings(too_many))
         );
         assert_eq!(
-            BandSettings::parse(&[1, 1, 2, 0xCD]),
-            Err(SettingsError::Truncated { needed: 5, got: 4 })
+            BandSettings::parse(&[1, 1, 2, 3, 0xCD]),
+            Err(SettingsError::Truncated { needed: 6, got: 5 })
         );
         assert_eq!(
-            BandSettings::parse(&[1, 1, 9, 0xCD, 0x00]),
+            BandSettings::parse(&[1, 1, 9, 0xFF, 0xCD, 0x00]),
             Err(SettingsError::UnknownGesture(9))
         );
         assert_eq!(
-            BandSettings::parse(&[1, 1, 2, 0x34, 0x12]),
+            BandSettings::parse(&[1, 1, 2, 0xFF, 0x34, 0x12]),
             Err(SettingsError::UnknownMediaUsage(0x1234))
+        );
+        assert_eq!(
+            BandSettings::parse(&[1, 1, 2, 3, 0xCD, 0x00]),
+            Err(SettingsError::MismatchedDouble {
+                first: 2,
+                second: 3
+            })
         );
     }
 
@@ -574,10 +654,20 @@ mod tests {
     fn gesture_event_encodes_to_the_documented_layout() {
         let event = GestureEvent {
             sequence: 0x0102,
+            kind: GestureEventKind::Command,
             gesture: CalibrationGesture::WristUlnarDeviation,
-            key: MediaKey::VolumeUp,
+            double: true,
+            key: Some(MediaKey::VolumeUp),
         };
-        assert_eq!(event.encode(), [0x02, 0x01, 3, 0xE9, 0x00]);
+        assert_eq!(event.encode(), [0x02, 0x01, 0, 3, 3, 0xE9, 0x00]);
+        let atom = GestureEvent {
+            sequence: 7,
+            kind: GestureEventKind::Atom,
+            gesture: CalibrationGesture::WristRadialDeviation,
+            double: false,
+            key: None,
+        };
+        assert_eq!(atom.encode(), [7, 0, 1, 2, 0xFF, 0, 0]);
     }
 
     /// `phone-app/src/lib/band/protocol.test.ts` decodes these same bytes.

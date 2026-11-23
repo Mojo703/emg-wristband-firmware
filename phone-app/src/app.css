@@ -461,3 +461,20 @@ pre.log {
 .gesture-name {
   line-height: 1.1;
 }
+
+/* A command: its two gestures side by side, first on the left. */
+.gesture-double {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  gap: 2px;
+}
+
+.gesture-double-half {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}

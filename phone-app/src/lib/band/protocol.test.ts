@@ -14,14 +14,14 @@ import {
 } from './protocol.ts';
 
 // The same bytes `settings_service.rs` pins in its own tests.
-const DEMO_SETTINGS = [1, 2, 2, 0xcd, 0x00, 3, 0xb5, 0x00];
+const DEMO_SETTINGS = [1, 2, 2, 2, 0xcd, 0x00, 3, 0xff, 0xb5, 0x00];
 
 test('settings encode to the layout the band parses', () => {
   const encoded = encodeSettings({
     sensitivity: 1,
     bindings: [
-      { gesture: 2, usage: 0x00cd },
-      { gesture: 3, usage: 0x00b5 },
+      { gesture: 2, double: true, usage: 0x00cd },
+      { gesture: 3, double: false, usage: 0x00b5 },
     ],
   });
   assert.deepEqual([...encoded], DEMO_SETTINGS);
@@ -31,8 +31,8 @@ test('settings decode from the layout the band sends', () => {
   assert.deepEqual(decodeSettings(new DataView(Uint8Array.from(DEMO_SETTINGS).buffer)), {
     sensitivity: 1,
     bindings: [
-      { gesture: 2, usage: 0x00cd },
-      { gesture: 3, usage: 0x00b5 },
+      { gesture: 2, double: true, usage: 0x00cd },
+      { gesture: 3, double: false, usage: 0x00b5 },
     ],
   });
 });
@@ -42,9 +42,18 @@ test('a short settings record is refused', () => {
 });
 
 test('a gesture event decodes field by field', () => {
-  assert.deepEqual(decodeGestureEvent(new DataView(Uint8Array.of(0x02, 0x01, 3, 0xe9, 0x00).buffer)), {
+  assert.deepEqual(decodeGestureEvent(new DataView(Uint8Array.of(7, 0, 1, 2, 0xff, 0, 0).buffer)), {
+    sequence: 7,
+    kind: 'atom',
+    gesture: 2,
+    double: false,
+    usage: 0,
+  });
+  assert.deepEqual(decodeGestureEvent(new DataView(Uint8Array.of(0x02, 0x01, 0, 3, 3, 0xe9, 0x00).buffer)), {
     sequence: 0x0102,
+    kind: 'command',
     gesture: 3,
+    double: true,
     usage: 0x00e9,
   });
 });
@@ -115,6 +124,8 @@ test('calibration commands encode to the bytes the band parses', () => {
   assert.deepEqual([...encodeCalibrationCommand({ kind: 'fit' })], [4]);
   assert.deepEqual([...encodeCalibrationCommand({ kind: 'save' })], [5]);
   assert.deepEqual([...encodeCalibrationCommand({ kind: 'cancel' })], [6]);
+  assert.deepEqual([...encodeCalibrationCommand({ kind: 'practiceStart' })], [7]);
+  assert.deepEqual([...encodeCalibrationCommand({ kind: 'practiceEnd' })], [8]);
 });
 
 test('a calibration status decodes the layout ble-media writes', () => {

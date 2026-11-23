@@ -16,7 +16,7 @@ use ble_media::nimble::{
 use ble_media::phone::{Delivery, Phone, RadioClaim};
 use ble_media::session::SESSION_TICK;
 use ble_media::settings_service::{
-    BandHealth, BandSettings, CalibrationStatus, GestureEvent, LeadOffSnapshot,
+    BandHealth, BandSettings, CalibrationStatus, GestureEvent, GestureEventKind, LeadOffSnapshot,
 };
 use esp_idf_svc::hal::delay::FreeRtos;
 use feedback_vocabulary::Phone as FeedbackPhone;
@@ -29,7 +29,7 @@ use crate::handoff::Handoff;
 use crate::health;
 
 const BLE_THREAD_STACK_BYTES: usize = 8192;
-const COMMIT_CAPACITY: usize = 8;
+const OUTBOUND_CAPACITY: usize = 8;
 const SETTINGS_WRITE_CAPACITY: usize = 4;
 /// A cue start and its end, several times over: the serve loop drains these
 /// every pass, so this only has to cover a fit or a slow window.
@@ -40,13 +40,17 @@ const UNDELIVERED_LOG_INTERVAL: u32 = 20;
 const STACK_CHECK_TICKS: u32 = 200;
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Commit {
+pub(crate) struct GestureNotice {
+    pub kind: GestureEventKind,
     pub gesture: CalibrationGesture,
-    pub key: MediaKey,
+    pub double: bool,
+    pub key: Option<MediaKey>,
+    /// Whether the key goes out over HID, or only the notification.
+    pub press: bool,
 }
 
 enum Outbound {
-    Commit(Commit),
+    Gesture(GestureNotice),
     Settings(BandSettings),
     Health(BandHealth),
     LeadOff(LeadOffSnapshot),
@@ -93,7 +97,7 @@ impl PhoneLink {
             }
         };
         let emg = service.emg_stream();
-        let outbound = Handoff::with_capacity(COMMIT_CAPACITY);
+        let outbound = Handoff::with_capacity(OUTBOUND_CAPACITY);
         let inbox = outbound.clone();
         let (state_sender, states) = mpsc::sync_channel(1);
         let battery = radio.battery_level();
@@ -127,8 +131,8 @@ impl PhoneLink {
     }
 
     /// Queue a commit without letting a busy radio delay the serve loop.
-    pub(crate) fn dispatch(&self, commit: Commit) {
-        self.send(Outbound::Commit(commit));
+    pub(crate) fn dispatch(&self, notice: GestureNotice) {
+        self.send(Outbound::Gesture(notice));
     }
 
     /// Store the settings the band now runs with and tell the phone.
@@ -309,19 +313,25 @@ fn run(
 
         loop {
             match inbox.take() {
-                Some(Outbound::Commit(commit)) => {
-                    match phone.press(commit.key) {
-                        Delivery::Sent => info!("sent {:?} for {:?}", commit.key, commit.gesture),
-                        Delivery::Dropped(state) => {
-                            info!("dropped {:?} while {state:?}", commit.key)
+                Some(Outbound::Gesture(notice)) => {
+                    if let (true, Some(key)) = (notice.press, notice.key) {
+                        match phone.press(key) {
+                            Delivery::Sent => info!(
+                                "sent {key:?} for {:?}{}",
+                                notice.gesture,
+                                if notice.double { " twice" } else { "" }
+                            ),
+                            Delivery::Dropped(state) => info!("dropped {key:?} while {state:?}"),
+                            Delivery::Failed(reason) => warn!("{key:?} failed ({reason})"),
                         }
-                        Delivery::Failed(reason) => warn!("{:?} failed ({reason})", commit.key),
                     }
                     sequence = sequence.wrapping_add(1);
                     service.publish_gesture(&GestureEvent {
                         sequence,
-                        gesture: commit.gesture,
-                        key: commit.key,
+                        kind: notice.kind,
+                        gesture: notice.gesture,
+                        double: notice.double,
+                        key: notice.key,
                     });
                 }
                 Some(Outbound::Settings(settings)) => service.publish_settings(&settings),

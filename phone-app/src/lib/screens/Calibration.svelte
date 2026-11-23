@@ -15,6 +15,7 @@
   } from '../calibration/cues.ts';
   import ContactCheck from '../calibration/ContactCheck.svelte';
   import { contactFromSnapshot, type Contact } from '../calibration/contact.ts';
+  import PracticeRun from '../calibration/PracticeRun.svelte';
   import Playfield from '../collect/Playfield.svelte';
   import type { Schedule } from '../collect/schedule.ts';
   import { ScreenAwake } from '../collect/screenAwake.ts';
@@ -39,6 +40,7 @@
   let schedule = $state.raw<Schedule | null>(null);
   let positionMs = $state<number | null>(null);
   let error = $state('');
+  let practising = $state(false);
   /** Set once a run's cues have all gone out, until the next session. */
   let cuesFinished = $state(false);
   let timer: ReturnType<typeof setInterval> | null = null;
@@ -65,6 +67,7 @@
   }
 
   function begin(): void {
+    practising = false;
     error = '';
     stopCues();
     cuesFinished = false;
@@ -173,7 +176,7 @@
     <p class="muted">This band's firmware cannot calibrate.</p>
   {:else if running && schedule !== null}
     <p class="instruction">{positionMs === null ? '' : instructionAt(schedule, positionMs)}</p>
-    <Playfield {schedule} position={() => positionMs} onFrame={() => undefined} />
+    <Playfield {schedule} position={() => positionMs} onFrame={() => undefined} lanesByDirection />
     <div class="row">
       <span class="muted">{Math.round((positionMs ?? 0) / 1000)} of {CALIBRATION_DURATION_MS / 1000} s</span>
       <button onclick={cancel}>Cancel</button>
@@ -209,9 +212,11 @@
       <button class="oval-button" onclick={() => send({ kind: 'save' })}>Save</button>
       <button onclick={begin}>Start over</button>
     </div>
+  {:else if phase === 'saved' && practising}
+    <PracticeRun onDone={back} onRecalibrate={begin} />
   {:else if phase === 'saved'}
     <p>Saved. The band now uses your calibration.</p>
-    <button class="oval-button" onclick={back}>Done</button>
+    <button class="oval-button" onclick={() => (practising = true)}>Practice</button>
   {:else}
     {#if phase === 'failed' && status !== null}
       <p class="bad">{FAILURES[status.failure]}</p>

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { connection } from '../band/connection.svelte.ts';
-  import { gestureLabel, type Binding } from '../band/protocol.ts';
+  import { TIP_BACK, TIP_FORWARD, gestureLabel, type Binding } from '../band/protocol.ts';
   import { MEDIA_KEYS } from '../bench/protocol.ts';
   import radialDeviationAnimation from '../../assets/gestures/radial-deviation.gif';
   import ulnarDeviationAnimation from '../../assets/gestures/ulnar-deviation.gif';
@@ -27,40 +27,47 @@
     usage: key.usage,
   }));
 
-  // TODO: the band only recognizes these 2 of the 5 protocol gestures today
-  // (`calibration-flow::ACTIVE_CALIBRATION_GESTURES` in
-  // calibration-flow/src/anchored_recipe.rs is still [WristRadialDeviation,
-  // WristUlnarDeviation] — a binding for any other gesture index is silently
-  // dropped on save). When that list is widened, add the new gesture indices
-  // here too (indices match `CalibrationGesture::ALL`'s order: 0 Pronation,
-  // 1 Supination, 2 Radial deviation, 3 Ulnar deviation, 4 Tip center).
-  const GESTURES = [2, 3];
+  interface Command {
+    readonly id: string;
+    readonly gesture: number;
+    readonly double: boolean;
+  }
 
-  // An animation of each gesture, by the same index. Add one alongside any
-  // gesture added to `GESTURES`; a gesture without one, or whose animation
-  // fails to load, shows its name instead.
+  // A command is one gesture or the same gesture twice. The band scores the
+  // gestures in `calibration-flow::ACTIVE_CALIBRATION_GESTURES` and ignores any
+  // other.
+  const ATOMS = [TIP_FORWARD, TIP_BACK];
+  const commandId = (gesture: number, double: boolean): string => `${gesture}-${double ? 2 : 1}`;
+  const COMMANDS: readonly Command[] = [false, true].flatMap((double) =>
+    ATOMS.map((gesture) => ({ id: commandId(gesture, double), gesture, double })),
+  );
+  const commandById = (id: string): Command | undefined => COMMANDS.find((command) => command.id === id);
+
+  // A gesture without an animation, or whose animation fails to load, shows its
+  // name instead.
   const GESTURE_ANIMATIONS: Record<number, string> = {
-    2: radialDeviationAnimation,
-    3: ulnarDeviationAnimation,
+    [TIP_FORWARD]: radialDeviationAnimation,
+    [TIP_BACK]: ulnarDeviationAnimation,
   };
 
-  let assignment = $state<Record<string, number | null>>(Object.fromEntries(TILES.map((tile) => [tile.id, null])));
-  let dragging = $state<{ gesture: number; x: number; y: number } | null>(null);
+  let assignment = $state<Record<string, string | null>>(Object.fromEntries(TILES.map((tile) => [tile.id, null])));
+  let dragging = $state<{ command: string; x: number; y: number } | null>(null);
   let hoverTileId = $state<string | null>(null);
   // Gestures whose animation failed to load; they fall back to their name.
   let brokenAnimations = $state<readonly number[]>([]);
 
-  const tray = $derived(GESTURES.filter((gesture) => !Object.values(assignment).includes(gesture)));
+  const tray = $derived(COMMANDS.filter((command) => !Object.values(assignment).includes(command.id)).map((command) => command.id));
 
   // The band publishes its current settings on connect and after every
   // write; reflect whatever it reports rather than a local draft.
   $effect(() => {
     const settings = connection.settings;
     if (settings === null) return;
-    const next: Record<string, number | null> = Object.fromEntries(TILES.map((tile) => [tile.id, null]));
+    const next: Record<string, string | null> = Object.fromEntries(TILES.map((tile) => [tile.id, null]));
     for (const binding of settings.bindings) {
       const tile = TILES.find((candidate) => candidate.usage === binding.usage);
-      if (tile) next[tile.id] = binding.gesture;
+      const id = commandId(binding.gesture, binding.double);
+      if (tile && commandById(id) && !Object.values(next).includes(id)) next[tile.id] = id;
     }
     assignment = next;
   });
@@ -70,9 +77,9 @@
     return element?.closest<HTMLElement>('[data-tile-id]')?.dataset['tileId'] ?? null;
   }
 
-  function startDrag(event: PointerEvent, gesture: number): void {
+  function startDrag(event: PointerEvent, command: string): void {
     event.preventDefault();
-    dragging = { gesture, x: event.clientX, y: event.clientY };
+    dragging = { command, x: event.clientX, y: event.clientY };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
   }
@@ -81,10 +88,10 @@
    *  dropping it anywhere invalid (or on the tray) just leaves it unassigned
    *  — which puts it back in the tray on its own, via `tray` above. */
   function startDragFromTile(event: PointerEvent, tileId: string): void {
-    const gesture = assignment[tileId];
-    if (gesture == null) return;
+    const command = assignment[tileId];
+    if (command == null) return;
     assignment = { ...assignment, [tileId]: null };
-    startDrag(event, gesture);
+    startDrag(event, command);
   }
 
   function onMove(event: PointerEvent): void {
@@ -98,7 +105,7 @@
     window.removeEventListener('pointerup', onUp);
     const target = tileUnderPoint(event.clientX, event.clientY);
     if (dragging !== null && target !== null && assignment[target] == null) {
-      assignment = { ...assignment, [target]: dragging.gesture };
+      assignment = { ...assignment, [target]: dragging.command };
     }
     dragging = null;
     hoverTileId = null;
@@ -114,10 +121,10 @@
   }
 
   function save(): Promise<void> {
-    const bindings: Binding[] = TILES.filter((tile) => assignment[tile.id] != null).map((tile) => ({
-      gesture: assignment[tile.id] as number,
-      usage: tile.usage,
-    }));
+    const bindings: Binding[] = TILES.flatMap((tile) => {
+      const command = commandById(assignment[tile.id] ?? '');
+      return command ? [{ gesture: command.gesture, double: command.double, usage: tile.usage }] : [];
+    });
     return connection.writeSettings({ sensitivity: connection.settings?.sensitivity ?? 1, bindings });
   }
 </script>
@@ -134,9 +141,9 @@
 
   <div class="gesture-grid">
     {#each TILES as tile (tile.id)}
-      {@const gesture = assignment[tile.id]}
+      {@const command = assignment[tile.id]}
       <div class="gesture-tile">
-        {#if gesture != null}
+        {#if command != null}
           <div
             class="gesture-box filled"
             class:hover-target={dragging !== null && hoverTileId === tile.id}
@@ -146,7 +153,7 @@
             onpointerdown={(event) => startDragFromTile(event, tile.id)}
             onkeydown={(event) => (event.key === 'Enter' || event.key === ' ') && clearTile(tile.id)}
           >
-            {@render gestureFace(gesture)}
+            {@render commandFace(command)}
           </div>
         {:else}
           <div class="gesture-box" class:hover-target={dragging !== null && hoverTileId === tile.id} data-tile-id={tile.id}></div>
@@ -157,8 +164,8 @@
   </div>
 
   <div class="gesture-tray">
-    {#each tray as gesture (gesture)}
-      <button type="button" class="gesture-chip" class:lifted={dragging?.gesture === gesture} onpointerdown={(event) => startDrag(event, gesture)}>{@render gestureFace(gesture)}</button>
+    {#each tray as command (command)}
+      <button type="button" class="gesture-chip" class:lifted={dragging?.command === command} onpointerdown={(event) => startDrag(event, command)}>{@render commandFace(command)}</button>
     {/each}
   </div>
 
@@ -173,8 +180,22 @@
 </main>
 
 {#if dragging}
-  <div class="drag-ghost" style={`left:${dragging.x}px; top:${dragging.y}px;`}>{@render gestureFace(dragging.gesture)}</div>
+  <div class="drag-ghost" style={`left:${dragging.x}px; top:${dragging.y}px;`}>{@render commandFace(dragging.command)}</div>
 {/if}
+
+{#snippet commandFace(id: string)}
+  {@const command = commandById(id)}
+  {#if command}
+    {#if command.double}
+      <span class="gesture-double">
+        <span class="gesture-double-half">{@render gestureFace(command.gesture)}</span>
+        <span class="gesture-double-half">{@render gestureFace(command.gesture)}</span>
+      </span>
+    {:else}
+      {@render gestureFace(command.gesture)}
+    {/if}
+  {/if}
+{/snippet}
 
 {#snippet gestureFace(gesture: number)}
   {#if GESTURE_ANIMATIONS[gesture] && !brokenAnimations.includes(gesture)}

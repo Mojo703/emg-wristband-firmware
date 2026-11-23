@@ -13,8 +13,9 @@
 //! hardware-free maths. Every tunable is in [`config`]. [`bring_up`] does the
 //! wiring and hands back a configured accelerometer and gyroscope.
 //!
-//! Only `examples/imu-check.rs` runs this today; the gate observes and logs and
-//! decides nothing until recordings set its thresholds.
+//! The product firmware runs it from `motion_monitor`, where the gate holds back
+//! a command while the arm is moving; `examples/imu-check.rs` runs it alone for
+//! bring-up. The thresholds are placeholders until recordings set them.
 
 pub(crate) mod config;
 pub(crate) mod gate;

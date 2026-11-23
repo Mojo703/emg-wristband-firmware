@@ -16,8 +16,8 @@
 //!
 //! - **Core 0**: the main task (inference and link writes,
 //!   `CONFIG_ESP_MAIN_TASK_AFFINITY_CPU0`), the acquisition pipeline thread, the
-//!   combiner (below the pipeline in priority), the feedback and BLE session
-//!   threads, esp-idf's housekeeping tasks (timers, events), which default there,
+//!   combiner (below the pipeline in priority), the feedback, BLE session, and
+//!   motion threads, esp-idf's housekeeping tasks (timers, events), which default there,
 //!   and the SPI host's completion interrupt, allocated on the main task during
 //!   bring-up and used only by command traffic (bring-up, warm recovery).
 //! - **Core 1**: the GPIO interrupt dispatcher — both chips' frame reads.
@@ -53,6 +53,10 @@ pub(crate) const FEEDBACK_CORE: Core = Core::Core0;
 /// The BLE owner. Kept off core 1 so its 5 ms deadline and NimBLE calls cannot
 /// add latency to the ADC interrupt dispatcher.
 pub(crate) const BLE_SESSION_CORE: Core = Core::Core0;
+
+/// The IMU poll. Core 0 because its I2C driver allocates its interrupt where it
+/// is constructed.
+pub(crate) const MOTION_CORE: Core = Core::Core0;
 
 /// Above the main loop so a cue is not stuck behind a 126 ms inference, far below
 /// the combiner's 9. Both ends were assumptions until measured — `ESP_TASK_MAIN_PRIO`

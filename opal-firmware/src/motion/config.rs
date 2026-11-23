@@ -38,8 +38,8 @@ impl MotionConfig {
         mounting: Mounting::IDENTITY,
         // Placeholders.
         thresholds: MotionThresholds {
-            acceleration_deviation_g: 0.5,
-            angular_rate_degrees_per_second: 200.0,
+            acceleration_deviation_g: 0.75,
+            angular_rate_degrees_per_second: 300.0,
         },
     };
 }

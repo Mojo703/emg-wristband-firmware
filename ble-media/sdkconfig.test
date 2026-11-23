@@ -1,0 +1,4 @@
+# Overrides for on-device `cargo test-device` runs, layered after sdkconfig.defaults.
+# libtest runs each test on a pthread, and the ESP-IDF default 3 KB stack overflows
+# in the EMG stream tests.
+CONFIG_PTHREAD_TASK_STACK_SIZE_DEFAULT=16384

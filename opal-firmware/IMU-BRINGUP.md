@@ -7,8 +7,8 @@ used. The magnetometer is forced into power-down at every boot, because while it
 runs it fires current pulses a few centimetres from the electrodes.
 
 This runs as a standalone example, `examples/imu-check.rs`, like the motherboard
-checks. The product firmware does not start the IMU yet, and the gate only observes:
-it logs what it would have decided and blocks nothing. As with the ADS1298, each
+checks. The product firmware also starts the IMU, and there the gate holds back a
+command whose closing window saw a sample over either limit. As with the ADS1298, each
 step assumes the one before it passed.
 
 ## Before you plug anything in

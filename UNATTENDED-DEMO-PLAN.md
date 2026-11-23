@@ -21,23 +21,31 @@ including old ones.
 
 ## Decisions
 
-### Commands are pairs of motions
+### Commands are one motion or the same motion twice
 
 The two atoms are radial and ulnar deviation, with the index and middle fingers extended and the
-other three fingers holding the pole. The screen calls them "tip forward" and "tip back". A
-command is two atoms made 0.5 to 4 seconds apart:
+other three fingers holding the pole. The screen calls them "tip forward" and "tip back". The
+target command set is the four below. A second atom of the same kind within 2 seconds of the
+first makes a double, which fires at once. A single fires when the 2-second window closes.
 
-| First | Then | Default command (remappable) |
-|---|---|---|
-| Tip forward | Tip forward | Play / pause |
-| Tip back | Tip back | Volume down |
-| Tip forward | Tip back | Next track |
-| Tip back | Tip forward | Previous track |
+| Command | Default key (remappable) |
+|---|---|
+| Tip forward | Volume up |
+| Tip back | Volume down |
+| Tip forward twice | Next track |
+| Tip back twice | Play / pause |
 
-A single stray atom does nothing. A false command needs two mistakes in order inside 4 seconds.
-That requirement removed every static and idle false commit we recorded. Atoms commit at
-tau 0.7 on the existing 3-of-3 spine. The grammar is a decision layer on top of that spine, not a
-vote over model outputs.
+An earlier design used ordered pairs (forward then back, back then forward). The evidence table
+below scores that pair grammar. It was dropped because the wearer has no feedback on the body: the
+LED sits under a jacket and the band has no motor or speaker. After a missed first atom, a blind
+retry joined the stray second atom and fired the reverse command. With singles and doubles, a
+failed attempt can only produce the same gesture's other command or nothing.
+
+A single is one latch, so a stray latch can fire one. Singles therefore need the spine's tau plus
+0.2, a margin that has not been measured; doubles use tau as it is. Atoms latch on the existing
+3-of-3 spine. The grammar is a decision layer on top of that spine, not a vote over model outputs.
+Practice after calibration teaches both kinds, and asks the wearer to wait 2 seconds after a failed
+try so a stray atom cannot join the retry.
 
 ### The model is fitted on the band, per wearing
 
@@ -130,9 +138,9 @@ figures lead wherever both exist.
    wearer at all.
 2. BLE calibration driver. The page sends cue events to the band. The band labels its windows
    and fits the model, then stores it and reports fit quality.
-3. Pair grammar in `emg-runtime` with host tests, wired into `opal-firmware` at tau 0.7. The
-   settings record and its mirror in `phone-app` grow from two gesture bindings to four pair
-   bindings.
+3. Single and double grammar in `emg-runtime` (`command_grammar.rs`) with host tests, wired into
+   `opal-firmware`. Done 2026-11-22. The settings record and its mirror in `phone-app` carry four
+   command bindings, and the IMU gate holds back a command made while the arm moved hard.
 4. Electrode summary computed on the band, plus the fit-check page.
 5. Video loops (sourced by the team) and the tutorial, practice and calibration pages with
    the live joystick readout.

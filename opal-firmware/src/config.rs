@@ -1,13 +1,14 @@
-//! Device settings: the sensitivity preset that gates commands and the keymap
-//! from gesture to media key. The phone app changes them over the settings
+//! Device settings: the sensitivity preset that gates atoms and the keymap
+//! from command (a single or double atom) to media key. The phone app changes them over the settings
 //! service; they persist to NVS as a CBOR blob, so adding a field is a struct
 //! change with no migration.
 
 use anyhow::Result;
-use ble_media::settings_service::{self, BandSettings, GestureBinding};
+use ble_media::settings_service::{self, BandSettings, CommandBinding};
 use calibration_flow::{active_gesture_from_index, active_gesture_index};
+use emg_runtime::Command;
 use esp_idf_svc::nvs::{EspDefaultNvs, EspDefaultNvsPartition};
-use protocol::{Binding, MediaKey};
+use protocol::MediaKey;
 use serde::{Deserialize, Serialize};
 
 use crate::COMMAND_CLASSES;
@@ -54,69 +55,98 @@ impl From<settings_service::Sensitivity> for Sensitivity {
     }
 }
 
-/// Persisted device settings. `keymap` is indexed by command class, the order
-/// of `calibration_flow::ACTIVE_CALIBRATION_GESTURES`.
+/// One command, a single or double atom by command class, and its key.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommandKey {
+    pub atom: u8,
+    pub double: bool,
+    pub key: MediaKey,
+}
+
+/// Persisted device settings. Atoms are command classes, the order of
+/// `calibration_flow::ACTIVE_CALIBRATION_GESTURES`.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Settings {
     pub sensitivity: Sensitivity,
-    pub keymap: Vec<Binding>,
+    #[serde(default = "default_commands")]
+    pub commands: Vec<CommandKey>,
+}
+
+const TIP_FORWARD: u8 = 0;
+const TIP_BACK: u8 = 1;
+
+fn default_commands() -> Vec<CommandKey> {
+    [
+        (TIP_FORWARD, false, MediaKey::VolumeUp),
+        (TIP_BACK, false, MediaKey::VolumeDown),
+        (TIP_FORWARD, true, MediaKey::NextTrack),
+        (TIP_BACK, true, MediaKey::PlayPause),
+    ]
+    .into_iter()
+    .map(|(atom, double, key)| CommandKey { atom, double, key })
+    .collect()
 }
 
 impl Default for Settings {
-    /// First-boot settings: each gesture bound to a distinct media key.
     fn default() -> Self {
         Self {
-            sensitivity: Sensitivity::Medium,
-            keymap: (0..COMMAND_CLASSES as u8)
-                .map(|gesture| Binding {
-                    gesture,
-                    key: MediaKey::ALL[gesture as usize % MediaKey::ALL.len()],
-                })
-                .collect(),
+            sensitivity: Sensitivity::Low,
+            commands: default_commands(),
         }
     }
 }
 
 impl Settings {
-    /// The media key bound to a command class (PlayPause if unbound).
-    pub fn key_for(&self, class: u8) -> MediaKey {
-        self.keymap
+    /// The key bound to a command, or `None` for one left unbound.
+    pub fn key_for(&self, command: Command) -> Option<MediaKey> {
+        let (atom, double) = match command {
+            Command::Single(atom) => (atom, false),
+            Command::Double(atom) => (atom, true),
+        };
+        self.commands
             .iter()
-            .find(|binding| binding.gesture == class)
-            .map(|binding| binding.key)
-            .unwrap_or(MediaKey::PlayPause)
+            .find(|bound| bound.atom == atom && bound.double == double)
+            .map(|bound| bound.key)
     }
 
-    /// The record the settings service carries: every active gesture with its key.
+    /// The record the settings service carries: every bound command of an
+    /// active gesture with its key.
     pub fn to_band(&self) -> BandSettings {
         BandSettings {
             sensitivity: self.sensitivity.into(),
-            bindings: (0..COMMAND_CLASSES as u8)
-                .filter_map(|class| {
-                    Some(GestureBinding {
-                        gesture: active_gesture_from_index(class)?,
-                        key: self.key_for(class),
+            bindings: self
+                .commands
+                .iter()
+                .filter_map(|bound| {
+                    Some(CommandBinding {
+                        gesture: active_gesture_from_index(bound.atom)?,
+                        double: bound.double,
+                        key: bound.key,
                     })
                 })
                 .collect(),
         }
     }
 
-    /// Take what the phone wrote. Bindings for gestures this model does not
-    /// score are ignored; gestures the record leaves out keep their key.
+    /// Take what the phone wrote, whole: a command the record leaves out is
+    /// unbound. Commands of gestures this model does not score are ignored.
     pub fn apply_band(&mut self, band: &BandSettings) {
         self.sensitivity = band.sensitivity.into();
+        self.commands.clear();
         for binding in &band.bindings {
-            let Some(class) = active_gesture_index(binding.gesture) else {
+            let Some(atom) = active_gesture_index(binding.gesture) else {
                 continue;
             };
-            match self.keymap.iter_mut().find(|kept| kept.gesture == class) {
-                Some(kept) => kept.key = binding.key,
-                None => self.keymap.push(Binding {
-                    gesture: class,
-                    key: binding.key,
-                }),
+            if usize::from(atom) >= COMMAND_CLASSES {
+                continue;
             }
+            self.commands
+                .retain(|kept| (kept.atom, kept.double) != (atom, binding.double));
+            self.commands.push(CommandKey {
+                atom,
+                double: binding.double,
+                key: binding.key,
+            });
         }
     }
 }
@@ -166,22 +196,45 @@ mod tests {
         let mut settings = Settings::default();
         let mut band = settings.to_band();
         band.sensitivity = settings_service::Sensitivity::High;
-        band.bindings[0].key = MediaKey::VolumeUp;
+        band.bindings[0].key = MediaKey::Mute;
         settings.apply_band(&band);
         assert_eq!(settings.to_band(), band);
     }
 
     #[test]
+    fn every_default_command_is_bound_to_a_distinct_key() {
+        let settings = Settings::default();
+        let mut keys = Vec::new();
+        for atom in 0..COMMAND_CLASSES as u8 {
+            for command in [Command::Single(atom), Command::Double(atom)] {
+                let key = settings.key_for(command);
+                assert!(key.is_some());
+                assert!(!keys.contains(&key));
+                keys.push(key);
+            }
+        }
+    }
+
+    #[test]
+    fn a_command_the_record_leaves_out_is_unbound() {
+        let mut settings = Settings::default();
+        let mut band = settings.to_band();
+        band.bindings.remove(0);
+        settings.apply_band(&band);
+        assert_eq!(settings.key_for(Command::Single(0)), None);
+    }
+
+    #[test]
     fn a_binding_for_a_gesture_the_model_does_not_score_is_ignored() {
         let mut settings = Settings::default();
-        let before = settings.to_band();
-        settings.apply_band(&BandSettings {
-            sensitivity: before.sensitivity,
-            bindings: vec![GestureBinding {
-                gesture: CalibrationGesture::ThumbExtension,
-                key: MediaKey::Mute,
-            }],
+        let mut band = settings.to_band();
+        band.bindings.push(CommandBinding {
+            gesture: CalibrationGesture::ThumbExtension,
+            double: false,
+            key: MediaKey::Mute,
         });
-        assert_eq!(settings.to_band(), before);
+        settings.apply_band(&band);
+        band.bindings.pop();
+        assert_eq!(settings.to_band(), band);
     }
 }

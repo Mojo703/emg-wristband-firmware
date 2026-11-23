@@ -16,3 +16,12 @@ build-std = ["std", "panic_abort"]
 MCU = "esp32s3"
 # Pin a known-good ESP-IDF release so the build is reproducible across the team.
 ESP_IDF_VERSION = "v5.2.2"
+
+[alias]
+# On-device tests need sdkconfig.test's larger test-thread stack. Cargo won't let an
+# alias shadow the built-in `test`, hence the separate name.
+test-device = [
+    "test",
+    "--config",
+    'env.ESP_IDF_SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.test"',
+]

@@ -2,18 +2,20 @@
 // `ble-media/src/settings_service.rs` by hand; change both.
 //
 // Settings record: sensitivity code, binding count N, then N x (gesture index,
-// media usage u16 LE). Gesture event: sequence u16 LE, gesture index, media
-// usage u16 LE. Health record: version, reset reason, flags (bit 0: previous
+// the same index again for a double or 255 for a single, media usage u16 LE).
+// Gesture event: sequence u16 LE, kind (0 command, 1 atom latched, 2 held back
+// by motion, 3 unbound command), gesture index, the same index for a double or
+// 255 otherwise, media usage u16 LE (0 for none). Health record: version, reset reason, flags (bit 0: previous
 // run present), zero, boot count u32 LE, then this run and the previous run,
 // each uptime s u32, lowest free heap u32, disconnects u16, last disconnect
 // status u16, and the lowest free stack u16 per task in MONITORED_TASKS order.
 // Lead-off snapshot: version, frames per chip u16 LE, each channel's excitation
 // tone amplitude in microvolts (u32 LE, 16 of them), then each channel's percent
 // of frames at a rail (16 bytes). Calibration command: 1 begin, 2 then a class
-// index for a cue start, 3 cue end, 4 fit, 5 save, 6 cancel. Calibration
-// status: version, phase, progress percent, failure, class count C, then rows
-// per class (u16 LE, C of them) and accuracy percent per class (C bytes, 255
-// before a fit).
+// index for a cue start, 3 cue end, 4 fit, 5 save, 6 cancel, 7 practice start,
+// 8 practice end. Calibration status: version, phase, progress percent, failure,
+// class count C, then rows per class (u16 LE, C of them) and accuracy percent per
+// class (C bytes, 255 before a fit).
 
 export const SERVICE_UUID = '5c3e7a10-2f4b-4d8e-9b61-0f1e2d3c4c00';
 export const SETTINGS_UUID = '5c3e7a10-2f4b-4d8e-9b61-0f1e2d3c4c01';
@@ -57,13 +59,9 @@ export const SENSITIVITIES: readonly { readonly code: number; readonly label: st
 ];
 
 /** `protocol::CalibrationGesture::index` to the label the dashboard uses. */
-const GESTURE_LABELS: readonly string[] = [
-  'Pronation',
-  'Supination',
-  'Radial deviation',
-  'Ulnar deviation',
-  'Tip center',
-];
+const GESTURE_LABELS: readonly string[] = ['Pronation', 'Supination', 'Tip forward', 'Tip back', 'Tip center'];
+export const TIP_FORWARD = 2;
+export const TIP_BACK = 3;
 
 export function gestureLabel(gesture: number): string {
   return GESTURE_LABELS[gesture] ?? `Gesture ${gesture}`;
@@ -71,23 +69,31 @@ export function gestureLabel(gesture: number): string {
 
 export interface Binding {
   readonly gesture: number;
+  readonly double: boolean;
   readonly usage: number;
 }
+
+const NO_GESTURE = 0xff;
 
 export interface BandSettings {
   readonly sensitivity: number;
   readonly bindings: readonly Binding[];
 }
 
+export const GESTURE_EVENT_KINDS = ['command', 'atom', 'heldBack', 'unbound'] as const;
+export type GestureEventKind = (typeof GESTURE_EVENT_KINDS)[number];
+
 export interface GestureEvent {
   readonly sequence: number;
+  readonly kind: GestureEventKind;
   readonly gesture: number;
+  readonly double: boolean;
   readonly usage: number;
 }
 
 const SETTINGS_HEADER = 2;
-const BINDING_BYTES = 3;
-const GESTURE_EVENT_LENGTH = 5;
+const BINDING_BYTES = 4;
+const GESTURE_EVENT_LENGTH = 7;
 
 export function encodeSettings(settings: BandSettings): Uint8Array {
   const bytes = new Uint8Array(SETTINGS_HEADER + settings.bindings.length * BINDING_BYTES);
@@ -97,7 +103,8 @@ export function encodeSettings(settings: BandSettings): Uint8Array {
   settings.bindings.forEach((binding, index) => {
     const at = SETTINGS_HEADER + index * BINDING_BYTES;
     view.setUint8(at, binding.gesture);
-    view.setUint16(at + 1, binding.usage, true);
+    view.setUint8(at + 1, binding.double ? binding.gesture : NO_GESTURE);
+    view.setUint16(at + 2, binding.usage, true);
   });
   return bytes;
 }
@@ -113,7 +120,11 @@ export function decodeSettings(view: DataView): BandSettings {
   const bindings: Binding[] = [];
   for (let index = 0; index < count; index += 1) {
     const at = SETTINGS_HEADER + index * BINDING_BYTES;
-    bindings.push({ gesture: view.getUint8(at), usage: view.getUint16(at + 1, true) });
+    bindings.push({
+      gesture: view.getUint8(at),
+      double: view.getUint8(at + 1) !== NO_GESTURE,
+      usage: view.getUint16(at + 2, true),
+    });
   }
   return { sensitivity: view.getUint8(0), bindings };
 }
@@ -122,10 +133,14 @@ export function decodeGestureEvent(view: DataView): GestureEvent {
   if (view.byteLength < GESTURE_EVENT_LENGTH) {
     throw new Error(`gesture event is ${view.byteLength} bytes`);
   }
+  const kind = GESTURE_EVENT_KINDS[view.getUint8(2)];
+  if (kind === undefined) throw new Error(`gesture event kind ${view.getUint8(2)}`);
   return {
     sequence: view.getUint16(0, true),
-    gesture: view.getUint8(2),
-    usage: view.getUint16(3, true),
+    kind,
+    gesture: view.getUint8(3),
+    double: view.getUint8(4) !== NO_GESTURE,
+    usage: view.getUint16(5, true),
   };
 }
 
@@ -213,7 +228,7 @@ export function decodeHealth(view: DataView): BandHealth {
 
 /** The band's calibration classes: the two command gestures, then everything
  * else. */
-export const CALIBRATION_CLASS_LABELS = ['Tip forward', 'Tip back', 'Other movement'] as const;
+export const CALIBRATION_CLASS_LABELS = [gestureLabel(TIP_FORWARD), gestureLabel(TIP_BACK), 'Other movement'] as const;
 export const CALIBRATION_NEGATIVE_CLASS = 2;
 export const ACCURACY_NOT_MEASURED = 255;
 
@@ -223,7 +238,9 @@ export type CalibrationCommand =
   | { readonly kind: 'cueEnd' }
   | { readonly kind: 'fit' }
   | { readonly kind: 'save' }
-  | { readonly kind: 'cancel' };
+  | { readonly kind: 'cancel' }
+  | { readonly kind: 'practiceStart' }
+  | { readonly kind: 'practiceEnd' };
 
 export function encodeCalibrationCommand(command: CalibrationCommand): Uint8Array {
   switch (command.kind) {
@@ -239,6 +256,10 @@ export function encodeCalibrationCommand(command: CalibrationCommand): Uint8Arra
       return new Uint8Array([5]);
     case 'cancel':
       return new Uint8Array([6]);
+    case 'practiceStart':
+      return new Uint8Array([7]);
+    case 'practiceEnd':
+      return new Uint8Array([8]);
   }
 }
 

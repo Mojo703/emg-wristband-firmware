@@ -2,8 +2,10 @@
 //!
 //! Two ADS1298s sample 16 EMG channels on their own thread. The wearer's
 //! calibrated model, read from flash at boot, scores each window, and the reject
-//! pipeline decides when a gesture commits. A commit goes to the phone as a BLE
-//! HID media key and a gesture notification. The phone app remaps gestures and
+//! pipeline decides when an atom latches. One atom or the same atom twice makes
+//! a command (`emg_runtime::command_grammar`), held back if the IMU saw the arm
+//! moving hard while it was made. A command goes to the phone as a BLE HID
+//! media key and a gesture notification. The phone app remaps gestures and
 //! sets sensitivity over the band's settings service. Logs go to the
 //! USB-Serial-JTAG console.
 
@@ -17,6 +19,8 @@ mod features;
 mod feedback;
 mod handoff;
 mod health;
+mod motion;
+mod motion_monitor;
 mod power;
 mod psram;
 mod radio;
@@ -26,13 +30,15 @@ mod wearer_model;
 
 use adc::acquisition::{AcquiredWindow, AdcSource};
 use adc::Channel;
-use ble_media::settings_service::{CalibrationCommand, CalibrationFailure, CalibrationStatus};
+use ble_media::settings_service::{
+    CalibrationCommand, CalibrationFailure, CalibrationStatus, GestureEventKind,
+};
 use calibration::Calibration;
 use calibration_flow::active_gesture_from_index;
 use config::{Settings, Store};
 use emg_runtime::band_features::{FEATURE_COUNT, WINDOW_SAMPLES};
 use emg_runtime::calibration::CalibrationModel;
-use emg_runtime::{Admission, CommitGate, RejectPipeline, WindowHealth};
+use emg_runtime::{Admission, Command, CommandGrammar, CommitGate, RejectPipeline, WindowHealth};
 use esp_idf_svc::hal::delay::FreeRtos;
 use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::nvs::EspDefaultNvsPartition;
@@ -40,8 +46,9 @@ use features::WearerFeatures;
 use feedback::{DeviceState, Feedback, FeedbackWiring, FrontEnd};
 use feedback_vocabulary::{ActiveLink, Calibrating, Phone as FeedbackPhone};
 use log::{error, info, warn};
+use motion_monitor::MotionMonitor;
 use protocol::{MediaKey, WakeState};
-use radio::{Commit, EmgSender, OutboundWindow, PhoneLink};
+use radio::{EmgSender, GestureNotice, OutboundWindow, PhoneLink};
 use std::time::Instant;
 use wearer_model::{WearerModel, WearerModelStore};
 
@@ -92,6 +99,10 @@ const LEAD_OFF_SNAPSHOT_LIMIT_MS: u128 = 4000;
 const PERFORMANCE_REPORT_INTERVAL: u32 = 16;
 const LATENCY_SAMPLE_COUNT: usize = 64;
 
+/// Practice ends on its own after this long, so a phone that left without
+/// ending it cannot keep commands off HID.
+const PRACTICE_LIMIT: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
 fn main() -> anyhow::Result<()> {
     App::new()?.run()
 }
@@ -108,6 +119,10 @@ struct App {
     phone: Option<PhoneLink>,
     pipeline: RejectPipeline,
     gate: CommitGate,
+    grammar: CommandGrammar,
+    /// The IMU saw hard motion since the open command window began.
+    moved_during_command: bool,
+    motion: Option<MotionMonitor>,
     health: health::Health,
     classifier: Option<Box<Classifier>>,
     feedback: Feedback,
@@ -121,8 +136,13 @@ struct App {
     front_end: FrontEnd,
     steady_since: Option<Instant>,
     config_generation: u32,
-    /// The command class the wake gate has latched, if any.
-    committed: Option<u8>,
+    /// The atom the wake gate has latched, if any.
+    latched: Option<u8>,
+    /// The key of the command this latch settled, held while it stays latched
+    /// so the light cues the command once.
+    commanded: Option<MediaKey>,
+    /// Set while the phone runs gesture practice: commands notify but press no key.
+    practicing_since: Option<Instant>,
     recording: Recording,
     emg_sender: Option<EmgSender>,
     wearer_models: Option<WearerModelStore>,
@@ -201,6 +221,11 @@ impl App {
 
         // NimBLE next, so its largest allocation sees a fresh boot heap.
         let phone = PhoneLink::start(DEVICE_NAME, &settings.to_band());
+        let motion = MotionMonitor::start(
+            peripherals.i2c1,
+            peripherals.pins.gpio39,
+            peripherals.pins.gpio41,
+        );
         let acquisition_buffers = adc::acquisition::AcquisitionBuffers::reserve(WINDOW_SAMPLES);
         info!(
             "acquisition buffers reserved: {} bytes",
@@ -318,6 +343,9 @@ impl App {
                 WINDOW_PERIOD.as_micros() as u64,
                 1_000_000 / adc::ads1298::SAMPLE_RATE_HZ as u64,
             ),
+            grammar: CommandGrammar::new(single_tau(settings.sensitivity.tau())),
+            moved_during_command: false,
+            motion,
             health,
             store,
             settings,
@@ -333,7 +361,9 @@ impl App {
             front_end,
             steady_since: None,
             config_generation: 0,
-            committed: None,
+            latched: None,
+            commanded: None,
+            practicing_since: None,
             recording: Recording::default(),
             emg_sender,
             wearer_models,
@@ -370,6 +400,7 @@ impl App {
         while let Some(written) = phone.take_settings_write() {
             self.settings.apply_band(&written);
             self.pipeline.tau = self.settings.sensitivity.tau();
+            self.grammar.single_tau = single_tau(self.pipeline.tau);
             self.store.save(&self.settings);
             self.config_generation = self.config_generation.wrapping_add(1);
             let kept = self.settings.to_band();
@@ -450,6 +481,7 @@ impl App {
             missing,
             first_step_us,
         } = window;
+        let moving = self.motion.as_ref().is_some_and(MotionMonitor::take_moving);
         let admission = self.gate.admit(WindowHealth {
             first_step_us,
             any_missing: missing.iter().any(|&bits| bits != 0),
@@ -468,8 +500,10 @@ impl App {
             .and_then(|classifier| classifier.features.push_window(&packed_wire));
         self.forward_window(packed_wire, missing, first_step_us);
         match (admission, features) {
-            (Admission::Score, Some(features)) => self.classify(&features, started_at),
-            (Admission::Hold { reset: true }, _) => self.pipeline.reset(),
+            (Admission::Score, Some(features)) => {
+                self.classify(&features, first_step_us, moving, started_at)
+            }
+            (Admission::Hold { reset: true }, _) => self.reset_decisions(),
             _ => {}
         }
         self.publish_feedback_state();
@@ -542,7 +576,13 @@ impl App {
         }
     }
 
-    fn classify(&mut self, features: &[f32; FEATURE_COUNT], started_at: Instant) {
+    fn classify(
+        &mut self,
+        features: &[f32; FEATURE_COUNT],
+        first_step_us: u64,
+        moving: bool,
+        started_at: Instant,
+    ) {
         let classifier = self
             .classifier
             .as_ref()
@@ -556,13 +596,23 @@ impl App {
         let inference_us = scoring_started_at.elapsed().as_micros() as u64;
         let decision = self.pipeline.step(&probabilities);
 
-        let next = committed_class(decision.wake_state, decision.argmax);
-        if next != self.committed {
-            if let Some(class) = next {
-                self.dispatch(class);
-            }
+        let latched = committed_class(decision.wake_state, decision.argmax);
+        if self.grammar.open_atom().is_some() {
+            self.moved_during_command |= moving;
         }
-        self.committed = next;
+        if latched != self.latched {
+            self.commanded = None;
+            if let Some(atom) = latched {
+                self.on_latch(atom, first_step_us, decision.reject_score, moving);
+            }
+        } else if latched.is_some() && latched == self.grammar.open_atom() {
+            self.grammar.hold(decision.reject_score);
+        }
+        self.latched = latched;
+        if let Some(command) = self.grammar.expire(first_step_us) {
+            self.issue(command, self.moved_during_command);
+            self.moved_during_command = false;
+        }
 
         let source = self
             .source
@@ -576,19 +626,103 @@ impl App {
         );
     }
 
-    fn dispatch(&self, class: u8) {
-        let Some(gesture) = active_gesture_from_index(class) else {
+    /// Drop every decision in progress: the vote, the latch, an open command.
+    fn reset_decisions(&mut self) {
+        self.pipeline.reset();
+        self.grammar.reset();
+        self.moved_during_command = false;
+        self.latched = None;
+        self.commanded = None;
+    }
+
+    fn on_latch(&mut self, atom: u8, onset_us: u64, score: f32, moving: bool) {
+        let Some(gesture) = active_gesture_from_index(atom) else {
             return;
         };
-        let key = self.settings.key_for(class);
-        if self.recording.connection.is_some() {
-            info!("commit while recording, kept off HID: {gesture:?}");
+        info!("atom {gesture:?} latched");
+        if self.practicing() {
+            self.notify(GestureEventKind::Atom, gesture, false, None, false);
+        }
+        match self.grammar.latch(atom, onset_us, score) {
+            Some(command @ Command::Double(_)) => {
+                self.issue(command, self.moved_during_command || moving);
+                self.moved_during_command = false;
+            }
+            Some(single) => {
+                self.issue(single, self.moved_during_command);
+                self.moved_during_command = moving;
+            }
+            None => self.moved_during_command = moving,
+        }
+    }
+
+    fn issue(&mut self, command: Command, moved: bool) {
+        let (atom, double) = match command {
+            Command::Single(atom) => (atom, false),
+            Command::Double(atom) => (atom, true),
+        };
+        let Some(gesture) = active_gesture_from_index(atom) else {
+            return;
+        };
+        let times = if double { "twice" } else { "once" };
+        let Some(key) = self.settings.key_for(command) else {
+            info!("{gesture:?} {times} is unbound");
+            self.notify(GestureEventKind::Unbound, gesture, double, None, false);
+            return;
+        };
+        if moved {
+            info!("{gesture:?} {times} -> {key:?} held back: the arm was moving");
+            self.notify(
+                GestureEventKind::HeldBack,
+                gesture,
+                double,
+                Some(key),
+                false,
+            );
             return;
         }
-        info!("commit: {gesture:?} -> {key:?}");
+        self.commanded = Some(key);
+        let press = if self.recording.connection.is_some() {
+            info!("command while recording, kept off HID: {gesture:?} {times}");
+            false
+        } else if self.practicing() {
+            info!("practice command, kept off HID: {gesture:?} {times} -> {key:?}");
+            false
+        } else {
+            info!("command: {gesture:?} {times} -> {key:?}");
+            true
+        };
+        self.notify(GestureEventKind::Command, gesture, double, Some(key), press);
+    }
+
+    fn notify(
+        &self,
+        kind: GestureEventKind,
+        gesture: protocol::CalibrationGesture,
+        double: bool,
+        key: Option<MediaKey>,
+        press: bool,
+    ) {
         if let Some(phone) = self.phone.as_ref() {
-            phone.dispatch(Commit { gesture, key });
+            phone.dispatch(GestureNotice {
+                kind,
+                gesture,
+                double,
+                key,
+                press,
+            });
         }
+    }
+
+    fn practicing(&mut self) -> bool {
+        if self
+            .practicing_since
+            .is_some_and(|since| since.elapsed() >= PRACTICE_LIMIT)
+        {
+            info!("practice timed out; commands go to HID again");
+            self.practicing_since = None;
+        }
+        self.practicing_since.is_some()
     }
 
     fn publish_feedback_state(&mut self) {
@@ -596,11 +730,10 @@ impl App {
             .phone
             .as_mut()
             .map_or(FeedbackPhone::Unavailable, PhoneLink::feedback_phone);
-        let committed: Option<MediaKey> = self.committed.map(|class| self.settings.key_for(class));
         self.feedback.observe(DeviceState {
             front_end: self.front_end,
             link: ActiveLink::None,
-            committed,
+            committed: self.commanded,
             config_generation: self.config_generation,
             calibration: self.feedback_calibration(),
             phone,
@@ -654,6 +787,14 @@ impl App {
                 CalibrationCommand::Fit => self.fit_calibration(),
                 CalibrationCommand::Save => self.save_calibration(),
                 CalibrationCommand::Cancel => self.cancel_calibration(),
+                CalibrationCommand::PracticeStart => {
+                    info!("practice started; commands stay off HID");
+                    self.practicing_since = Some(Instant::now());
+                }
+                CalibrationCommand::PracticeEnd => {
+                    info!("practice ended");
+                    self.practicing_since = None;
+                }
             }
         }
         if let Some(calibration) = self.calibration.as_mut() {
@@ -671,8 +812,7 @@ impl App {
         // The running model's window buffer goes first, so the session's can
         // take its place.
         self.classifier = None;
-        self.committed = None;
-        self.pipeline.reset();
+        self.reset_decisions();
         match Calibration::begin(WINDOW_PERIOD.as_micros() as u64) {
             Ok(session) => self.calibration = Some(session),
             Err(failure) => {
@@ -702,7 +842,7 @@ impl App {
             FreeRtos::delay_ms(1);
         });
         self.calibration = Some(session);
-        self.pipeline.reset();
+        self.reset_decisions();
     }
 
     fn save_calibration(&mut self) {
@@ -726,8 +866,7 @@ impl App {
                     features: WearerFeatures::new(wearer.gains),
                     model: wearer.model,
                 }));
-                self.committed = None;
-                self.pipeline.reset();
+                self.reset_decisions();
                 self.calibration_just_saved = true;
             }
             Some(Err(error)) => {
@@ -812,8 +951,16 @@ fn load_classifier(wearer_models: Option<&WearerModelStore>) -> Option<Box<Class
     }
 }
 
-/// The command class a latched decision commits to. The grip counterexample
-/// and rest classes sit after the command prefix and must never reach HID.
+/// Singles fire on one latch, so they need this much more confidence than the
+/// spine's threshold. A judgement, not a measurement.
+const SINGLE_TAU_MARGIN: f32 = 0.2;
+
+fn single_tau(tau: f32) -> f32 {
+    (tau + SINGLE_TAU_MARGIN).min(0.95)
+}
+
+/// The atom a latched decision holds. The grip counterexample and rest classes
+/// sit after the command prefix and must never reach HID.
 fn committed_class(wake_state: WakeState, class: u8) -> Option<u8> {
     (wake_state == WakeState::Active && usize::from(class) < COMMAND_CLASSES).then_some(class)
 }

@@ -1,14 +1,32 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { TIP_BACK, TIP_FORWARD, gestureLabel } from '../band/protocol.ts';
   import { GESTURE_CLASSES, NEGATIVE_KINDS, type Schedule } from './schedule.ts';
 
   interface Props {
     schedule: Schedule;
     position: () => number | null;
     onFrame: () => void;
+    /** One lane per direction, every hold length in it, rather than one per class. */
+    lanesByDirection?: boolean;
   }
 
-  let { schedule, position, onFrame }: Props = $props();
+  interface Lane {
+    readonly direction: 'forward' | 'back';
+    readonly label: string;
+    readonly color: string;
+  }
+
+  let { schedule, position, onFrame, lanesByDirection = false }: Props = $props();
+
+  const DIRECTION_LANES: readonly Lane[] = (['forward', 'back'] as const).map((direction) => ({
+    direction,
+    label: gestureLabel(direction === 'forward' ? TIP_FORWARD : TIP_BACK),
+    color: GESTURE_CLASSES.find((gesture) => gesture.direction === direction)?.color ?? '#888',
+  }));
+  const laneList = $derived<readonly Lane[]>(lanesByDirection ? DIRECTION_LANES : GESTURE_CLASSES);
+  const laneOf = (classIndex: number): number =>
+    lanesByDirection ? (GESTURE_CLASSES[classIndex]!.direction === 'forward' ? 0 : 1) : classIndex;
   let canvas: HTMLCanvasElement;
 
   const LOOKAHEAD_MS = 3000;
@@ -20,7 +38,7 @@
     const muted = style.getPropertyValue('--muted').trim() || '#666';
     const line = style.getPropertyValue('--line').trim() || '#ccc';
     context.clearRect(0, 0, width, height);
-    const lanes = GESTURE_CLASSES.length;
+    const lanes = laneList.length;
     const laneWidth = width / lanes;
     const hitY = height * HIT_LINE;
     const pixelsPerMs = hitY / LOOKAHEAD_MS;
@@ -48,13 +66,13 @@
       }
       for (const cue of schedule.cues) {
         if (cue.releaseMs < at - 300 || cue.startMs > at + LOOKAHEAD_MS) continue;
-        const gesture = GESTURE_CLASSES[cue.classIndex]!;
+        const lane = laneList[laneOf(cue.classIndex)]!;
         const top = yOf(cue.releaseMs);
         const bottom = Math.min(yOf(cue.startMs), hitY);
         const active = cue.startMs <= at && at < cue.releaseMs;
-        context.fillStyle = gesture.color;
+        context.fillStyle = lane.color;
         context.globalAlpha = active ? 1 : 0.8;
-        context.fillRect(cue.classIndex * laneWidth + 6, top, laneWidth - 12, Math.max(0, bottom - top));
+        context.fillRect(laneOf(cue.classIndex) * laneWidth + 6, top, laneWidth - 12, Math.max(0, bottom - top));
         context.globalAlpha = 1;
       }
     }
@@ -64,7 +82,7 @@
 
     context.textAlign = 'center';
     context.textBaseline = 'middle';
-    GESTURE_CLASSES.forEach((gesture, lane) => {
+    laneList.forEach((gesture, lane) => {
       const centre = lane * laneWidth + laneWidth / 2;
       context.fillStyle = gesture.color;
       context.font = `bold ${Math.round(laneWidth * 0.32)}px system-ui`;
