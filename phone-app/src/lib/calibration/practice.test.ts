@@ -3,14 +3,14 @@ import test from 'node:test';
 
 import type { GestureEvent, GestureEventKind } from '../band/protocol.ts';
 import {
-  ATTEMPT_LIMIT_MS,
   COMMAND_WINDOW_MS,
   DOUBLE_TARGET,
-  FAILURES_BEFORE_OFFER,
+  MISSES_BEFORE_HINT,
+  MISSES_BEFORE_RECALIBRATE_OFFER,
   Practice,
   SINGLE_TARGET,
   STILLNESS_MS,
-  WAIT_AFTER_FAILURE_MS,
+  SUCCESS_SHOWN_MS,
 } from './practice.ts';
 
 const FORWARD = 2;
@@ -22,92 +22,132 @@ function event(kind: GestureEventKind, gesture: number, double = false): Gesture
   return { sequence, kind, gesture, double, usage: 0 };
 }
 
-function start(): Practice {
-  return new Practice([FORWARD, BACK], 0);
+function walkGuide(practice: Practice): void {
+  while (practice.stage === 'guide') practice.finishGuide();
 }
 
-/** Does whatever the prompt asks, as the band would report it. */
+/** Past the first guide, copying the demo for forward once. */
+function start(): Practice {
+  const practice = new Practice([FORWARD, BACK]);
+  walkGuide(practice);
+  return practice;
+}
+
+/** Does the current command right, then waits out the success. */
 function perform(practice: Practice, at: number): number {
-  const prompt = practice.prompt;
-  assert.ok(prompt);
-  practice.receive(event('atom', prompt.gesture), at);
-  if (prompt.double) practice.receive(event('atom', prompt.gesture), at + 1000);
-  practice.receive(event('command', prompt.gesture, prompt.double), at + (prompt.double ? 1000 : 2300));
+  const { gesture, double } = practice.command;
+  practice.receive(event('atom', gesture), at);
+  practice.receive(event('command', gesture, double), at + 2300);
+  practice.tick(at + 2300 + SUCCESS_SHOWN_MS);
   return at + 4000;
 }
 
-function finishStage(practice: Practice, stage: string, at: number): number {
-  let now = at;
-  while (practice.stage === stage) now = perform(practice, now);
-  return now;
-}
-
-test('each gesture is asked for as a single, then as a double', () => {
-  const practice = start();
-  assert.deepEqual(practice.progress, { done: 0, total: 2 * SINGLE_TARGET });
-  let at = finishStage(practice, 'singles', 0);
-  assert.equal(practice.stage, 'doublesIntro');
-  practice.proceed(at);
-  assert.deepEqual(practice.progress, { done: 0, total: 2 * DOUBLE_TARGET });
-  assert.equal(practice.prompt?.double, true);
-  at = finishStage(practice, 'doubles', at);
-  assert.equal(practice.stage, 'stillnessIntro');
-  assert.deepEqual(practice.tally({ gesture: FORWARD, double: false }), { right: SINGLE_TARGET, attempts: SINGLE_TARGET });
-  assert.deepEqual(practice.tally({ gesture: BACK, double: true }), { right: DOUBLE_TARGET, attempts: DOUBLE_TARGET });
+test('a wearer who has just seen the steps starts on the demo, and still gets the guide for doubles', () => {
+  const practice = new Practice([FORWARD, BACK], true);
+  assert.equal(practice.stage, 'turn');
+  practice.choose(2);
+  assert.equal(practice.stage, 'guide');
 });
 
-test('a double where a single was asked names both', () => {
+test('the guide opens practice once for singles and once for doubles', () => {
+  const practice = new Practice([FORWARD, BACK]);
+  assert.equal(practice.stage, 'guide');
+  practice.finishGuide();
+  assert.equal(practice.stage, 'turn');
+
+  let at = 0;
+  for (let done = 0; done < 2 * SINGLE_TARGET; done += 1) {
+    assert.equal(practice.stage, 'turn');
+    at = perform(practice, at);
+  }
+  assert.deepEqual(practice.command, { gesture: FORWARD, double: true });
+  assert.equal(practice.stage, 'guide');
+  walkGuide(practice);
+  for (let done = 0; done < 2 * DOUBLE_TARGET; done += 1) at = perform(practice, at);
+  assert.equal(practice.stage, 'stillnessIntro');
+  assert.deepEqual(practice.tally(0), { right: SINGLE_TARGET, attempts: SINGLE_TARGET });
+  assert.deepEqual(practice.tally(3), { right: DOUBLE_TARGET, attempts: DOUBLE_TARGET });
+});
+
+test('a success stays on screen, then the flow moves on by itself', () => {
   const practice = start();
-  const prompt = practice.prompt;
-  assert.ok(prompt);
-  practice.receive(event('atom', prompt.gesture), 100);
-  practice.receive(event('command', prompt.gesture, true), 1100);
+  practice.receive(event('command', FORWARD), 100);
+  assert.equal(practice.succeededAt, 100);
+  practice.receive(event('command', BACK), 200);
+  assert.deepEqual(practice.tally(0), { right: 1, attempts: 1 });
+  practice.tick(100 + SUCCESS_SHOWN_MS);
+  assert.equal(practice.succeededAt, null);
+  assert.equal(practice.index, 0);
+});
+
+test('a miss names what was detected and changes nothing else', () => {
+  const practice = start();
+  practice.receive(event('atom', FORWARD), 100);
+  practice.receive(event('command', FORWARD, true), 1100);
   assert.deepEqual(practice.feedback, {
     kind: 'wrong',
-    detected: { gesture: prompt.gesture, double: true },
-    expected: prompt,
+    detected: { gesture: FORWARD, double: true },
+    expected: { gesture: FORWARD, double: false },
   });
-  assert.deepEqual(practice.progress, { done: 0, total: 2 * SINGLE_TARGET });
+  assert.equal(practice.stage, 'turn');
+  assert.equal(practice.latchedAt, null);
+  assert.deepEqual(practice.tally(0), { right: 0, attempts: 1 });
+  practice.receive(event('command', FORWARD), 1200);
+  assert.equal(practice.feedback?.kind, 'right');
 });
 
-test('an atom the band never settles into a command reads as nothing', () => {
+test('standing still never counts against the wearer', () => {
+  const practice = start();
+  practice.tick(10 * 60_000);
+  assert.equal(practice.feedback, null);
+  assert.equal(practice.hint, null);
+  assert.deepEqual(practice.tally(0), { right: 0, attempts: 0 });
+});
+
+test('a latch the band never settles into a command reads as nothing', () => {
   const practice = start();
   practice.receive(event('atom', FORWARD), 100);
-  assert.notEqual(practice.openedAt, null);
+  assert.equal(practice.latchedAt, 100);
   practice.tick(100 + COMMAND_WINDOW_MS + 2000);
   assert.deepEqual(practice.feedback, { kind: 'nothing' });
+  assert.equal(practice.latchedAt, null);
 });
 
-test('after a failure, moving before the wait ends restarts it', () => {
+test('repeated misses add a hint, then offer recalibration, without leaving the screen', () => {
   const practice = start();
-  practice.receive(event('atom', FORWARD), 100);
-  practice.receive(event('heldBack', FORWARD), 2400);
-  assert.deepEqual(practice.feedback, { kind: 'moving' });
-  assert.equal(practice.waitUntil, 2400 + WAIT_AFTER_FAILURE_MS);
-  practice.receive(event('atom', BACK), 3000);
-  assert.equal(practice.openedAt, null);
-  assert.equal(practice.waitUntil, 3000 + WAIT_AFTER_FAILURE_MS);
-  practice.tick(3000 + WAIT_AFTER_FAILURE_MS);
-  assert.equal(practice.waitUntil, null);
-});
-
-test('repeated failures offer recalibration until the wearer keeps trying', () => {
-  const practice = start();
-  let at = 0;
-  for (let attempt = 0; attempt < FAILURES_BEFORE_OFFER; attempt += 1) {
-    at += ATTEMPT_LIMIT_MS + WAIT_AFTER_FAILURE_MS + 1;
-    practice.tick(at);
+  for (let miss = 1; miss <= MISSES_BEFORE_RECALIBRATE_OFFER; miss += 1) {
+    practice.receive(event('command', BACK), miss * 1000);
+    assert.equal(practice.hint !== null, miss >= MISSES_BEFORE_HINT);
+    assert.equal(practice.offersRecalibration, miss >= MISSES_BEFORE_RECALIBRATE_OFFER);
   }
-  assert.equal(practice.struggling, true);
-  practice.keepTrying(at);
-  assert.equal(practice.struggling, false);
+  assert.match(practice.hint ?? '', /pole tip stop/);
+  assert.equal(practice.stage, 'turn');
+  practice.receive(event('command', FORWARD), 9000);
+  assert.equal(practice.hint, null);
+  assert.equal(practice.offersRecalibration, false);
+});
+
+test('the wearer can jump to any command and reopen the steps', () => {
+  const practice = start();
+  practice.choose(1);
+  assert.deepEqual(practice.command, { gesture: BACK, double: false });
+  assert.equal(practice.stage, 'turn');
+  practice.showSteps();
+  assert.equal(practice.stage, 'guide');
+  practice.choose(2);
+  assert.equal(practice.stage, 'guide');
+  walkGuide(practice);
+  practice.choose(3);
+  assert.equal(practice.stage, 'turn');
 });
 
 test('the stillness check counts commands and ends on its own', () => {
   const practice = start();
-  let at = finishStage(practice, 'singles', 0);
-  practice.proceed(at);
-  at = finishStage(practice, 'doubles', at);
+  let at = 0;
+  while (practice.stage !== 'stillnessIntro') {
+    walkGuide(practice);
+    at = perform(practice, at);
+  }
   practice.proceed(at);
   practice.receive(event('atom', FORWARD), at + 1000);
   practice.receive(event('command', FORWARD), at + 3000);

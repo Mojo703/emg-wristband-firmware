@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { TIP_BACK, TIP_FORWARD, gestureLabel } from '../band/protocol.ts';
-  import { GESTURE_CLASSES, NEGATIVE_KINDS, type Schedule } from './schedule.ts';
+  import { GESTURE_CLASSES, NEGATIVE_KINDS, laneColor, type Schedule } from './schedule.ts';
 
   interface Props {
     schedule: Schedule;
@@ -22,7 +22,7 @@
   const DIRECTION_LANES: readonly Lane[] = (['forward', 'back'] as const).map((direction) => ({
     direction,
     label: gestureLabel(direction === 'forward' ? TIP_FORWARD : TIP_BACK),
-    color: GESTURE_CLASSES.find((gesture) => gesture.direction === direction)?.color ?? '#888',
+    color: laneColor(direction),
   }));
   const laneList = $derived<readonly Lane[]>(lanesByDirection ? DIRECTION_LANES : GESTURE_CLASSES);
   const laneOf = (classIndex: number): number =>

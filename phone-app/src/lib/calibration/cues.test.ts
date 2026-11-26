@@ -5,6 +5,7 @@ import { CALIBRATION_NEGATIVE_CLASS } from '../band/protocol.ts';
 import { NEGATIVE_KINDS } from '../collect/schedule.ts';
 import {
   CALIBRATION_DURATION_MS,
+  CALIBRATION_PLAN,
   EdgeCursor,
   calibrationSchedule,
   cueEdges,
@@ -55,5 +56,15 @@ test('the instruction follows the schedule', () => {
   const block = schedule.negatives[0]!;
   assert.equal(instructionAt(schedule, block.startMs + 1), NEGATIVE_KINDS[block.kindIndex]!.instruction);
   const cue = schedule.cues[0]!;
-  assert.match(instructionAt(schedule, cue.startMs), /^Tip (forward|back)/);
+  assert.match(instructionAt(schedule, cue.startMs), /^Pole tip (forward|back)/);
+});
+
+test('no cue starts until the rest after a negative block is over', () => {
+  for (const seed of [1, 2, 3, 4, 5]) {
+    const schedule = calibrationSchedule(seed);
+    for (const block of schedule.negatives) {
+      const early = schedule.cues.find((cue) => cue.startMs >= block.endMs && cue.startMs < block.endMs + CALIBRATION_PLAN.gapAfterNegativeMs);
+      assert.equal(early, undefined, `seed ${seed}: a cue starts ${early && early.startMs - block.endMs} ms after a block`);
+    }
+  }
 });

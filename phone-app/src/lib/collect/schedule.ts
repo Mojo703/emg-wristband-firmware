@@ -7,10 +7,10 @@ export interface GestureClass {
 }
 
 export const GESTURE_CLASSES: readonly GestureClass[] = [
-  { id: 'radial_deviation_held_one_second', label: 'Tip forward 1 s', direction: 'forward', holdMs: 1000, color: '#2ea043' },
-  { id: 'radial_deviation_held_two_seconds', label: 'Tip forward 2 s', direction: 'forward', holdMs: 2000, color: '#1b7a8c' },
-  { id: 'ulnar_deviation_held_one_second', label: 'Tip back 1 s', direction: 'back', holdMs: 1000, color: '#8957e5' },
-  { id: 'ulnar_deviation_held_two_seconds', label: 'Tip back 2 s', direction: 'back', holdMs: 2000, color: '#bf3989' },
+  { id: 'radial_deviation_held_one_second', label: 'Pole tip forward 1 s', direction: 'forward', holdMs: 1000, color: '#2ea043' },
+  { id: 'radial_deviation_held_two_seconds', label: 'Pole tip forward 2 s', direction: 'forward', holdMs: 2000, color: '#1b7a8c' },
+  { id: 'ulnar_deviation_held_one_second', label: 'Pole tip back 1 s', direction: 'back', holdMs: 1000, color: '#8957e5' },
+  { id: 'ulnar_deviation_held_two_seconds', label: 'Pole tip back 2 s', direction: 'back', holdMs: 2000, color: '#bf3989' },
 ];
 
 export interface NegativeKind {
@@ -24,6 +24,11 @@ export const NEGATIVE_KINDS: readonly NegativeKind[] = [
   { label: 'pole_plant', instruction: 'Plant the pole' },
   { label: 'arm_swing', instruction: 'Swing your arm' },
 ];
+
+/** The colour a direction's lane and blocks are drawn in. */
+export function laneColor(direction: 'forward' | 'back'): string {
+  return GESTURE_CLASSES.find((gesture) => gesture.direction === direction)!.color;
+}
 
 export interface MapNote {
   readonly time_ms: number;
@@ -51,6 +56,8 @@ export interface SchedulePlan {
   readonly cueSegmentMs: number;
   readonly negativeBlockMs: number;
   readonly gapAfterReleaseMs: number;
+  /** Rest after a negative block before the next cue may start. */
+  readonly gapAfterNegativeMs: number;
   readonly firstCueNotBeforeMs: number;
 }
 
@@ -58,6 +65,7 @@ export const DEFAULT_PLAN: SchedulePlan = {
   cueSegmentMs: 30_000,
   negativeBlockMs: 20_000,
   gapAfterReleaseMs: 1_000,
+  gapAfterNegativeMs: 0,
   firstCueNotBeforeMs: 3_000,
 };
 
@@ -109,7 +117,9 @@ export function buildSchedule(
     if (note.time_ms < cursor) continue;
     const classIndex = Math.floor(random() * GESTURE_CLASSES.length);
     const releaseMs = note.time_ms + GESTURE_CLASSES[classIndex]!.holdMs;
-    const segmentEnd = Math.floor(note.time_ms / period) * period + plan.cueSegmentMs;
+    const segmentStart = Math.floor(note.time_ms / period) * period;
+    const segmentEnd = segmentStart + plan.cueSegmentMs;
+    if (segmentStart > 0 && note.time_ms < segmentStart + plan.gapAfterNegativeMs) continue;
     if (note.time_ms >= segmentEnd || releaseMs + plan.gapAfterReleaseMs > segmentEnd) continue;
     if (releaseMs > durationMs) continue;
     cues.push({ index: cues.length, classIndex, startMs: note.time_ms, releaseMs });

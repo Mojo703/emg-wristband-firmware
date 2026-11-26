@@ -169,6 +169,41 @@ dd {
   color: var(--muted);
 }
 
+/* Content that changes goes in a stack: every state shares one cell and only
+   one shows, so the box is always as tall as its tallest state and nothing
+   around it moves. */
+.stack {
+  display: grid;
+}
+
+.stack > * {
+  grid-area: 1 / 1;
+}
+
+.away {
+  visibility: hidden;
+}
+
+/* The one thing to do right now. */
+.instruction {
+  margin: 0;
+  font-size: clamp(1.1rem, 5.6vw, 1.6rem);
+  font-weight: 600;
+  text-align: center;
+}
+
+/* Progress as dots: outlined until done. */
+.progress-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2px solid var(--navy);
+}
+
+.progress-dot.filled {
+  background: var(--navy);
+}
+
 pre.log {
   margin: 0;
   max-height: 14em;

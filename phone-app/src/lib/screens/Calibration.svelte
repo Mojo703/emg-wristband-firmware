@@ -2,6 +2,7 @@
   import { onDestroy } from 'svelte';
   import { connection } from '../band/connection.svelte.ts';
   import {
+    TIP_FORWARD,
     CALIBRATION_CLASS_LABELS,
     type CalibrationCommand,
     type CalibrationFailure,
@@ -16,6 +17,7 @@
   import ContactCheck from '../calibration/ContactCheck.svelte';
   import { contactFromSnapshot, type Contact } from '../calibration/contact.ts';
   import PracticeRun from '../calibration/PracticeRun.svelte';
+  import StepsGuide from '../calibration/StepsGuide.svelte';
   import Playfield from '../collect/Playfield.svelte';
   import type { Schedule } from '../collect/schedule.ts';
   import { ScreenAwake } from '../collect/screenAwake.ts';
@@ -41,6 +43,12 @@
   let positionMs = $state<number | null>(null);
   let error = $state('');
   let practising = $state(false);
+  /** Remembered on this phone, so the guide opens by itself only the first time. */
+  const GUIDE_SEEN_KEY = 'opal-steps-guide-seen';
+  let guideSeen = $state(localStorage.getItem(GUIDE_SEEN_KEY) !== null);
+  let guiding = $state(false);
+  /** Whether the wearer went through the guide on this visit, so practice need not repeat it. */
+  let guidedNow = $state(false);
   /** Set once a run's cues have all gone out, until the next session. */
   let cuesFinished = $state(false);
   let timer: ReturnType<typeof setInterval> | null = null;
@@ -66,7 +74,15 @@
       });
   }
 
+  function finishGuide(): void {
+    localStorage.setItem(GUIDE_SEEN_KEY, '1');
+    guideSeen = true;
+    guidedNow = true;
+    begin();
+  }
+
   function begin(): void {
+    guiding = false;
     practising = false;
     error = '';
     stopCues();
@@ -213,18 +229,30 @@
       <button onclick={begin}>Start over</button>
     </div>
   {:else if phase === 'saved' && practising}
-    <PracticeRun onDone={back} onRecalibrate={begin} />
+    <PracticeRun onDone={back} onRecalibrate={begin} singlesGuided={guidedNow} />
   {:else if phase === 'saved'}
     <p>Saved. The band now uses your calibration.</p>
     <button class="oval-button" onclick={() => (practising = true)}>Practice</button>
+  {:else if guiding}
+    <section>
+      <StepsGuide
+        command={{ gesture: TIP_FORWARD, double: false }}
+        doneLabel="Start calibration"
+        note="Pole tip back is the same movement, the other way."
+        onDone={finishGuide}
+      />
+    </section>
   {:else}
     {#if phase === 'failed' && status !== null}
       <p class="bad">{FAILURES[status.failure]}</p>
     {/if}
-    <ContactCheck {contact} progress={checkProgress} onStart={begin} onCheck={runCheck} />
+    <ContactCheck {contact} progress={checkProgress} onStart={() => (guideSeen ? begin() : (guiding = true))} onCheck={runCheck} />
+    {#if guideSeen}
+      <button onclick={() => (guiding = true)}>Step by step</button>
+    {/if}
     <p class="muted">
-      Hold still for 30 seconds while the band settles, then follow the cues: tip the pole forward or back
-      when a cue reaches the line, and hold until it ends. Between rounds, the screen asks for other movements.
+      Hold still for 30 seconds while the band settles, then follow the cues: move the pole tip forward or
+      back when a cue reaches the line, and hold until it ends. Between rounds, the screen asks for other movements.
       It takes just over three minutes.
     </p>
   {/if}
@@ -235,12 +263,6 @@
 </main>
 
 <style>
-  .instruction {
-    font-size: 1.6rem;
-    font-weight: 600;
-    text-align: center;
-    margin: 0.5rem 0;
-  }
   progress {
     width: 100%;
   }

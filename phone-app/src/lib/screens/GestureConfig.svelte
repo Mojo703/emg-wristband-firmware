@@ -2,8 +2,8 @@
   import { connection } from '../band/connection.svelte.ts';
   import { TIP_BACK, TIP_FORWARD, gestureLabel, type Binding } from '../band/protocol.ts';
   import { MEDIA_KEYS } from '../bench/protocol.ts';
-  import radialDeviationAnimation from '../../assets/gestures/radial-deviation.gif';
-  import ulnarDeviationAnimation from '../../assets/gestures/ulnar-deviation.gif';
+  import poleTipForwardAnimation from '../../assets/gestures/pole-tip-forward.gif';
+  import poleTipBackAnimation from '../../assets/gestures/pole-tip-back.gif';
 
   interface Tile {
     readonly id: string;
@@ -46,8 +46,8 @@
   // A gesture without an animation, or whose animation fails to load, shows its
   // name instead.
   const GESTURE_ANIMATIONS: Record<number, string> = {
-    [TIP_FORWARD]: radialDeviationAnimation,
-    [TIP_BACK]: ulnarDeviationAnimation,
+    [TIP_FORWARD]: poleTipForwardAnimation,
+    [TIP_BACK]: poleTipBackAnimation,
   };
 
   let assignment = $state<Record<string, string | null>>(Object.fromEntries(TILES.map((tile) => [tile.id, null])));

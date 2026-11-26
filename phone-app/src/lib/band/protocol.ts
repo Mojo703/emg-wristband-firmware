@@ -59,7 +59,7 @@ export const SENSITIVITIES: readonly { readonly code: number; readonly label: st
 ];
 
 /** `protocol::CalibrationGesture::index` to the label the dashboard uses. */
-const GESTURE_LABELS: readonly string[] = ['Pronation', 'Supination', 'Tip forward', 'Tip back', 'Tip center'];
+const GESTURE_LABELS: readonly string[] = ['Pronation', 'Supination', 'Pole tip forward', 'Pole tip back', 'Tip center'];
 export const TIP_FORWARD = 2;
 export const TIP_BACK = 3;
 

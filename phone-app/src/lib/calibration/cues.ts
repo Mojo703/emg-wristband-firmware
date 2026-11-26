@@ -18,6 +18,7 @@ export const CALIBRATION_PLAN: SchedulePlan = {
   cueSegmentMs: 20_000,
   negativeBlockMs: 20_000,
   gapAfterReleaseMs: 1_500,
+  gapAfterNegativeMs: 3_000,
   firstCueNotBeforeMs: 2_000,
 };
 export const CALIBRATION_DURATION_MS = 4 * (CALIBRATION_PLAN.cueSegmentMs + CALIBRATION_PLAN.negativeBlockMs);
