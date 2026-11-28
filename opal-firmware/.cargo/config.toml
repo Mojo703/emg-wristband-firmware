@@ -23,7 +23,9 @@ test-device = [
     "--config",
     'env.ESP_IDF_SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.test"',
 ]
-# Battery-life test for the XIAO motherboard; see examples/battery-test/main.rs.
+# Battery-voltage test for the XIAO motherboard: logs the cell under load, stops
+# at a 3.45 V cutoff or `end-run`, and takes `clear-log` in the monitor; see
+# examples/battery-test/main.rs.
 battery-test = ["run", "--release", "--example", "battery-test"]
 # MinIMU-9 v6 bring-up on the XIAO's MTCK/MTDI back pads; see examples/imu-check.rs.
 imu-check = ["run", "--example", "imu-check"]
