@@ -23,6 +23,8 @@ export const CALIBRATION_PLAN: SchedulePlan = {
 };
 export const CALIBRATION_DURATION_MS = 4 * (CALIBRATION_PLAN.cueSegmentMs + CALIBRATION_PLAN.negativeBlockMs);
 const NOTE_SPACING_MS = 2_500;
+/** Gives four cues of each forward and back hold, with both directions in every round. */
+export const CALIBRATION_SEED = 227;
 
 export function calibrationSchedule(seed: number): Schedule {
   const notes: MapNote[] = [];

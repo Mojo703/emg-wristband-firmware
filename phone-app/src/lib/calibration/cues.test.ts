@@ -6,6 +6,7 @@ import { NEGATIVE_KINDS } from '../collect/schedule.ts';
 import {
   CALIBRATION_DURATION_MS,
   CALIBRATION_PLAN,
+  CALIBRATION_SEED,
   EdgeCursor,
   calibrationSchedule,
   cueEdges,
@@ -67,4 +68,10 @@ test('no cue starts until the rest after a negative block is over', () => {
       assert.equal(early, undefined, `seed ${seed}: a cue starts ${early && early.startMs - block.endMs} ms after a block`);
     }
   }
+});
+
+test('the calibration seed gives every hold the same number of cues', () => {
+  const counts = [0, 0, 0, 0];
+  for (const cue of calibrationSchedule(CALIBRATION_SEED).cues) counts[cue.classIndex]!++;
+  assert.deepEqual(counts, [4, 4, 4, 4]);
 });

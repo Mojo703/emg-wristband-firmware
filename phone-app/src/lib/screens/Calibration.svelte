@@ -9,6 +9,7 @@
   } from '../band/protocol.ts';
   import {
     CALIBRATION_DURATION_MS,
+    CALIBRATION_SEED,
     EdgeCursor,
     calibrationSchedule,
     cueEdges,
@@ -47,6 +48,8 @@
   const GUIDE_SEEN_KEY = 'opal-steps-guide-seen';
   let guideSeen = $state(localStorage.getItem(GUIDE_SEEN_KEY) !== null);
   let guiding = $state(false);
+  /** Back at the contact check while the band still holds a saved calibration. */
+  let recalibrating = $state(false);
   /** Whether the wearer went through the guide on this visit, so practice need not repeat it. */
   let guidedNow = $state(false);
   /** Set once a run's cues have all gone out, until the next session. */
@@ -83,6 +86,7 @@
 
   function begin(): void {
     guiding = false;
+    recalibrating = false;
     practising = false;
     error = '';
     stopCues();
@@ -92,7 +96,7 @@
   }
 
   function startCues(): void {
-    const run = calibrationSchedule(Date.now());
+    const run = calibrationSchedule(CALIBRATION_SEED);
     const cursor = new EdgeCursor(cueEdges(run));
     const startedAt = performance.now();
     schedule = run;
@@ -230,9 +234,12 @@
     </div>
   {:else if phase === 'saved' && practising}
     <PracticeRun onDone={back} onRecalibrate={begin} singlesGuided={guidedNow} />
-  {:else if phase === 'saved'}
+  {:else if phase === 'saved' && !recalibrating}
     <p>Saved. The band now uses your calibration.</p>
-    <button class="oval-button" onclick={() => (practising = true)}>Practice</button>
+    <div class="row">
+      <button class="oval-button" onclick={() => (practising = true)}>Practice</button>
+      <button onclick={() => (recalibrating = true)}>Recalibrate</button>
+    </div>
   {:else if guiding}
     <section>
       <StepsGuide

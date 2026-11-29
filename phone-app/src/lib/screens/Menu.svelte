@@ -4,8 +4,9 @@
   const {
     onCalibration,
     onGestureConfig,
+    onVerify,
     onCollect,
-  }: { onCalibration: () => void; onGestureConfig: () => void; onCollect: () => void } = $props();
+  }: { onCalibration: () => void; onGestureConfig: () => void; onVerify: () => void; onCollect: () => void } = $props();
 
   // The band's battery service. Hidden until connected; empty until it reports.
   const batteryPercent = $derived(connection.batteryPercent);
@@ -51,6 +52,7 @@
   <nav class="menu-buttons">
     <button class="oval-button" disabled={!connection.connected} onclick={onCalibration}>Calibration</button>
     <button class="oval-button" disabled={!connection.connected} onclick={onGestureConfig}>Gesture Configuration</button>
+    <button class="oval-button" disabled={!connection.connected} onclick={onVerify}>Verify</button>
     <button class="oval-button" disabled={!connection.connected} onclick={onCollect}>Collect Data</button>
   </nav>
 </main>
