@@ -5,6 +5,7 @@
   import GestureDemo from './GestureDemo.svelte';
   import { COMMAND_WINDOW_MS, HINTS, Practice, STILLNESS_MS, commandLabel, missFor, targetFor, type Feedback, type PracticeCommand } from './practice.ts';
   import StepsGuide from './StepsGuide.svelte';
+  import { TONES, play } from '../sound.ts';
   import { gestureSteps } from './steps.ts';
 
   const {
@@ -28,7 +29,6 @@
   let version = $state(0);
   let now = $state(performance.now());
   let timer: ReturnType<typeof setInterval> | null = null;
-  let sound: AudioContext | null = null;
   let unsubscribe = (): void => undefined;
 
   const view = $derived.by(() => {
@@ -70,36 +70,11 @@
     view.feedback !== null && !view.succeeded && feedbackText(feedback) === feedbackText(view.feedback);
 
   function act(change: () => void): void {
-    sound ??= new AudioContext();
     change();
     version += 1;
   }
 
-  /** What each outcome sounds like: note pitches in hertz, played in turn, and how loud. */
-  const SOUNDS = {
-    right: { notes: [523.25, 783.99], loudness: 0.12 },
-    // Reaching a command's target: a fuller rising run.
-    complete: { notes: [523.25, 659.25, 783.99, 1046.5], loudness: 0.14 },
-    // A miss is one low, quiet note.
-    miss: { notes: [196], loudness: 0.06 },
-  };
   let heard = { right: 0, attempts: 0 };
-
-  function play({ notes, loudness }: { notes: readonly number[]; loudness: number }): void {
-    if (sound === null) return;
-    for (const [index, hertz] of notes.entries()) {
-      const starts = sound.currentTime + index * 0.11;
-      const oscillator = sound.createOscillator();
-      const gain = sound.createGain();
-      oscillator.frequency.value = hertz;
-      gain.gain.setValueAtTime(0, starts);
-      gain.gain.linearRampToValueAtTime(loudness, starts + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.001, starts + 0.5);
-      oscillator.connect(gain).connect(sound.destination);
-      oscillator.start(starts);
-      oscillator.stop(starts + 0.5);
-    }
-  }
 
   /** Plays the sound for whatever the last event or tick decided. */
   function soundOutcome(): void {
@@ -107,9 +82,9 @@
     const right = tallies.reduce((sum, tally) => sum + tally.right, 0);
     const attempts = tallies.reduce((sum, tally) => sum + tally.attempts, 0);
     if (right > heard.right) {
-      play(practice.tally(practice.index).right >= targetFor(practice.command) ? SOUNDS.complete : SOUNDS.right);
+      play(practice.tally(practice.index).right >= targetFor(practice.command) ? TONES.complete : TONES.right);
     } else if (attempts > heard.attempts) {
-      play(SOUNDS.miss);
+      play(TONES.miss);
     }
     heard = { right, attempts };
   }

@@ -6,6 +6,8 @@
   import Calibration from './lib/screens/Calibration.svelte';
   import GestureConfig from './lib/screens/GestureConfig.svelte';
   import Verify from './lib/screens/Verify.svelte';
+  import { connection } from './lib/band/connection.svelte.ts';
+  import { TONES, play, unlockSound } from './lib/sound.ts';
 
   type Screen = 'splash' | 'menu' | 'calibration' | 'gesture-config' | 'verify' | 'collect';
 
@@ -21,6 +23,21 @@
   function backToMenu(): void {
     screen = 'menu';
   }
+
+  // Practice and Verify play their own outcome sounds; every screen hears the window open.
+  $effect(() => {
+    document.addEventListener('pointerdown', unlockSound);
+    const unsubscribe = connection.band.subscribe((event) => {
+      if (event.kind !== 'gesture') return;
+      const { kind } = event.event;
+      if (kind === 'atom') play(TONES.windowOpen);
+      else if (screen === 'menu' || screen === 'gesture-config') play(kind === 'command' ? TONES.right : TONES.miss);
+    });
+    return () => {
+      document.removeEventListener('pointerdown', unlockSound);
+      unsubscribe();
+    };
+  });
 </script>
 
 {#if hash === '#bench'}

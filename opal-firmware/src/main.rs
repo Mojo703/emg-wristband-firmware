@@ -640,9 +640,7 @@ impl App {
             return;
         };
         info!("atom {gesture:?} latched");
-        if self.practicing() {
-            self.notify(GestureEventKind::Atom, gesture, false, None, false);
-        }
+        self.notify(GestureEventKind::Atom, gesture, false, None, false);
         match self.grammar.latch(atom, onset_us, score) {
             Some(command @ Command::Double(_)) => {
                 self.issue(command, self.moved_during_command || moving);

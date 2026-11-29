@@ -4,6 +4,7 @@
   import GestureDemo from '../calibration/GestureDemo.svelte';
   import { COMMAND_WINDOW_MS, commandLabel, type PracticeCommand } from '../calibration/practice.ts';
   import { gestureSteps } from '../calibration/steps.ts';
+  import { TONES, play } from '../sound.ts';
   import {
     PASS_FRACTION,
     VERIFY_COMMANDS,
@@ -32,7 +33,6 @@
   let now = $state(performance.now());
   let timer: ReturnType<typeof setInterval> | null = null;
   let unsubscribe = (): void => undefined;
-  let sound: AudioContext | null = null;
   let lastFeedback: Feedback | null = null;
 
   const view = $derived.by(() => {
@@ -70,28 +70,11 @@
     }
   }
 
-  function play(notes: readonly number[], loudness: number): void {
-    if (sound === null) return;
-    for (const [index, hertz] of notes.entries()) {
-      const starts = sound.currentTime + index * 0.11;
-      const oscillator = sound.createOscillator();
-      const gain = sound.createGain();
-      oscillator.frequency.value = hertz;
-      gain.gain.setValueAtTime(0, starts);
-      gain.gain.linearRampToValueAtTime(loudness, starts + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.001, starts + 0.5);
-      oscillator.connect(gain).connect(sound.destination);
-      oscillator.start(starts);
-      oscillator.stop(starts + 0.5);
-    }
-  }
-
   function afterChange(): void {
     if (verification === null || record === null) return;
     const feedback = verification.feedback;
     if (feedback !== null && feedback !== lastFeedback) {
-      if (feedback.kind === 'right') play([523.25, 783.99], 0.12);
-      else play([196], 0.06);
+      play(feedback.kind === 'right' ? TONES.right : TONES.miss);
     }
     lastFeedback = feedback;
     const changed = verification.attempts.length !== record.attempts.length || verification.strays !== record.strays;
@@ -112,7 +95,6 @@
   }
 
   function start(): void {
-    sound ??= new AudioContext();
     const startedAt = new Date();
     verification = new Verification(performance.now());
     lastFeedback = null;
