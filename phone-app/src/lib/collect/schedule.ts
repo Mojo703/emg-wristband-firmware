@@ -16,13 +16,15 @@ export const GESTURE_CLASSES: readonly GestureClass[] = [
 export interface NegativeKind {
   readonly label: string;
   readonly instruction: string;
+  /** The CSS custom property holding this kind's block colour. */
+  readonly colorProperty: string;
 }
 
 export const NEGATIVE_KINDS: readonly NegativeKind[] = [
-  { label: 'static', instruction: 'Relax, hold the pole' },
-  { label: 'grip', instruction: 'Squeeze the pole' },
-  { label: 'pole_plant', instruction: 'Plant the pole' },
-  { label: 'arm_swing', instruction: 'Swing your arm' },
+  { label: 'static', instruction: 'Relax, hold pole comfortably.', colorProperty: '--negative-static' },
+  { label: 'grip', instruction: 'Squeeze about 5 times.', colorProperty: '--negative-grip' },
+  { label: 'pole_plant', instruction: 'Pole plant about 5 times.', colorProperty: '--negative-pole-plant' },
+  { label: 'arm_swing', instruction: 'Swing your arm about 15 times.', colorProperty: '--negative-arm-swing' },
 ];
 
 /** The colour a direction's lane and blocks are drawn in. */

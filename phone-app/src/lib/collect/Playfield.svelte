@@ -32,6 +32,23 @@
   const LOOKAHEAD_MS = 3000;
   const HIT_LINE = 0.78;
 
+  /** Break `text` into lines no wider than `maxWidth` in the context's font. */
+  function wrap(context: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
+    const lines: string[] = [];
+    let current = '';
+    for (const word of text.split(' ')) {
+      const longer = current === '' ? word : `${current} ${word}`;
+      if (current !== '' && context.measureText(longer).width > maxWidth) {
+        lines.push(current);
+        current = word;
+      } else {
+        current = longer;
+      }
+    }
+    lines.push(current);
+    return lines;
+  }
+
   function draw(context: CanvasRenderingContext2D, width: number, height: number, at: number | null): void {
     const style = getComputedStyle(canvas);
     const text = style.getPropertyValue('--text').trim() || '#000';
@@ -59,10 +76,20 @@
         const top = Math.max(0, yOf(block.endMs));
         const bottom = Math.min(hitY, yOf(block.startMs));
         if (bottom <= top) continue;
-        context.fillStyle = muted;
-        context.globalAlpha = 0.25;
+        const kind = NEGATIVE_KINDS[block.kindIndex]!;
+        context.fillStyle = style.getPropertyValue(kind.colorProperty).trim() || line;
         context.fillRect(0, top, width, bottom - top);
-        context.globalAlpha = 1;
+        if (block.startMs > at) {
+          context.fillStyle = text;
+          context.textAlign = 'center';
+          context.textBaseline = 'bottom';
+          const size = Math.round(width * 0.06);
+          context.font = `bold ${size}px system-ui`;
+          const lines = wrap(context, kind.instruction, width * 0.9);
+          lines.forEach((words, index) => {
+            context.fillText(words, width / 2, bottom - 10 - (lines.length - 1 - index) * size * 1.25);
+          });
+        }
       }
       for (const cue of schedule.cues) {
         if (cue.releaseMs < at - 300 || cue.startMs > at + LOOKAHEAD_MS) continue;
@@ -95,8 +122,12 @@
     const current = at === null ? undefined : schedule.negatives.find((block) => block.startMs <= at && at < block.endMs);
     if (current !== undefined && at !== null) {
       context.fillStyle = text;
-      context.font = `bold ${Math.round(width * 0.075)}px system-ui`;
-      context.fillText(NEGATIVE_KINDS[current.kindIndex]!.instruction, width / 2, hitY * 0.4);
+      const size = Math.round(width * 0.075);
+      context.font = `bold ${size}px system-ui`;
+      const lines = wrap(context, NEGATIVE_KINDS[current.kindIndex]!.instruction, width * 0.9);
+      lines.forEach((words, index) => {
+        context.fillText(words, width / 2, hitY * 0.4 - (lines.length - 1 - index) * size * 1.25);
+      });
       context.font = `${Math.round(width * 0.06)}px system-ui`;
       context.fillText(`${Math.ceil((current.endMs - at) / 1000)} s`, width / 2, hitY * 0.55);
     } else if (at === null) {

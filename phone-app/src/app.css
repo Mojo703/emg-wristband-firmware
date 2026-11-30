@@ -11,6 +11,10 @@
   --bad: #c62828;
   --navy: #16235c;
   --navy-tint: #e3e7f7;
+  --negative-static: #ddd3c4;
+  --negative-grip: #d8c9bd;
+  --negative-pole-plant: #cfd3c2;
+  --negative-arm-swing: #d2c7c7;
   color-scheme: light dark;
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   font-size: 16px;
@@ -31,6 +35,10 @@
     --bad: #f85149;
     --navy: #5b74e6;
     --navy-tint: #232c57;
+    --negative-static: #3a342b;
+    --negative-grip: #3a3029;
+    --negative-pole-plant: #32362b;
+    --negative-arm-swing: #362e2e;
   }
 }
 
