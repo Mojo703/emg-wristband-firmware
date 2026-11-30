@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use esp32_nimble::{
-    enums::{AuthReq, SecurityIOCap},
+    enums::{AuthReq, PairKeyDist, SecurityIOCap},
     utilities::{mutex::Mutex, BleUuid},
     BLEAdvertisementData, BLEAdvertising, BLECharacteristic, BLEConnDesc, BLEDevice, BLEHIDDevice,
     NimbleProperties, NimbleSub,
@@ -23,7 +23,7 @@ use log::{error, info, warn};
 use crate::emg_stream::{self, WindowRecord};
 use crate::hid;
 use crate::link_bench::{self, BenchCommand, ConnectionParameters, LinkStatus, MediaOutcome, Phy};
-use crate::phone::{EncryptedLinks, Peer, Radio, LINK_CAPACITY};
+use crate::phone::{LinkHandles, Peer, Radio, LINK_CAPACITY};
 use crate::settings_service::{
     self, BandHealth, BandSettings, CalibrationCommand, CalibrationStatus, GestureEvent,
     LeadOffSnapshot,
@@ -136,6 +136,8 @@ impl NimbleRadio {
             .security()
             .set_auth(AuthReq::Bond | AuthReq::Sc)
             .set_io_cap(SecurityIOCap::NoInputNoOutput)
+            .set_security_init_key(PairKeyDist::ENC | PairKeyDist::ID)
+            .set_security_resp_key(PairKeyDist::ENC | PairKeyDist::ID)
             .resolve_rpa();
 
         let server = device.get_server();
@@ -310,11 +312,21 @@ impl Radio for NimbleRadio {
         best
     }
 
-    fn encrypted_links(&self) -> EncryptedLinks {
+    fn encrypted_links(&self) -> LinkHandles {
         let mut links = [None; LINK_CAPACITY];
         let server = BLEDevice::take().get_server();
         let encrypted = server.connections().filter(|desc| desc.encrypted());
         for (slot, desc) in links.iter_mut().zip(encrypted) {
+            *slot = Some(desc.conn_handle());
+        }
+        links
+    }
+
+    fn unencrypted_links(&self) -> LinkHandles {
+        let mut links = [None; LINK_CAPACITY];
+        let server = BLEDevice::take().get_server();
+        let waiting = server.connections().filter(|desc| !desc.encrypted());
+        for (slot, desc) in links.iter_mut().zip(waiting) {
             *slot = Some(desc.conn_handle());
         }
         links
@@ -350,6 +362,13 @@ impl Radio for NimbleRadio {
 
     fn request_fast_link(&mut self, connection: u16) -> Result<()> {
         request_fast_link(connection)
+    }
+
+    fn request_security(&mut self, connection: u16) -> Result<()> {
+        info!("asking connection {connection} to pair");
+        let rc = unsafe { sys::ble_gap_security_initiate(connection) };
+        anyhow::ensure!(rc == 0, "ble_gap_security_initiate returned {rc}");
+        Ok(())
     }
 }
 

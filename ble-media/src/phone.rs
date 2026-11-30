@@ -73,7 +73,10 @@ pub trait Radio {
     /// before is a new arrival to ask for the band's link settings; listing
     /// unencrypted links too would ask before a newcomer can be asked and
     /// then never again.
-    fn encrypted_links(&self) -> EncryptedLinks;
+    fn encrypted_links(&self) -> LinkHandles;
+
+    /// The connection handles of every link not yet encrypted.
+    fn unencrypted_links(&self) -> LinkHandles;
 
     /// Whether the stack has room for one more central.
     fn accepts_another_connection(&self) -> bool;
@@ -87,13 +90,30 @@ pub trait Radio {
     /// [`Phone::tick`] asks each new encrypted link once and leaves the
     /// others alone.
     fn request_fast_link(&mut self, connection: u16) -> anyhow::Result<()>;
+
+    /// Send the central a security request, asking it to pair or to resume
+    /// encryption with a stored bond.
+    fn request_security(&mut self, connection: u16) -> anyhow::Result<()>;
 }
 
 /// More than the band's connection limit, so every encrypted link fits.
 pub const LINK_CAPACITY: usize = 4;
 
 /// Connection handles, filled from the front, `None` past the last.
-pub type EncryptedLinks = [Option<u16>; LINK_CAPACITY];
+pub type LinkHandles = [Option<u16>; LINK_CAPACITY];
+
+/// How long a link may stay unencrypted before the band asks it to pair.
+/// iOS and Android Settings pair on their own within this; a request that
+/// crosses their pairing makes Android run it twice and drop the bond. A
+/// central that never pairs on its own, such as a browser, is asked.
+pub const SECURITY_REQUEST_DELAY: Duration = Duration::from_millis(1500);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnencryptedLink {
+    handle: u16,
+    waited: Duration,
+    asked: bool,
+}
 
 /// What the connection callbacks have seen. Raw observation, no judgement.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -156,7 +176,8 @@ pub enum Phone<R> {
         /// per link: a central that refused will refuse again, one that
         /// granted needs no reminder, and a link already streaming must not
         /// have its settings renegotiated because another central arrived.
-        fast_link_asked: EncryptedLinks,
+        fast_link_asked: LinkHandles,
+        unencrypted: [Option<UnencryptedLink>; LINK_CAPACITY],
     },
     /// The stack refused at boot. Terminal for this boot and deliberately so:
     /// this value owns no radio to retry. A lifecycle owner may construct a new
@@ -305,6 +326,7 @@ impl<R: Radio> Phone<R> {
             link: PhoneLink::Dormant,
             hold: KeyHold::idle(),
             fast_link_asked: [None; LINK_CAPACITY],
+            unencrypted: [None; LINK_CAPACITY],
         }
     }
 
@@ -425,6 +447,7 @@ impl<R: Radio> Phone<R> {
             link,
             hold,
             fast_link_asked,
+            unencrypted,
         } = self
         else {
             return;
@@ -450,6 +473,37 @@ impl<R: Radio> Phone<R> {
             if let Some(slot) = fast_link_asked.iter_mut().find(|slot| slot.is_none()) {
                 *slot = Some(handle);
                 let _ = radio.request_fast_link(handle);
+            }
+        }
+
+        let waiting = radio.unencrypted_links();
+        for slot in unencrypted.iter_mut() {
+            if slot.is_some_and(|link| !waiting.contains(&Some(link.handle))) {
+                *slot = None;
+            }
+        }
+        for handle in waiting.into_iter().flatten() {
+            match unencrypted
+                .iter_mut()
+                .flatten()
+                .find(|link| link.handle == handle)
+            {
+                Some(link) => {
+                    link.waited = link.waited.saturating_add(elapsed);
+                    if !link.asked && link.waited >= SECURITY_REQUEST_DELAY {
+                        link.asked = true;
+                        let _ = radio.request_security(handle);
+                    }
+                }
+                None => {
+                    if let Some(slot) = unencrypted.iter_mut().find(|slot| slot.is_none()) {
+                        *slot = Some(UnencryptedLink {
+                            handle,
+                            waited: Duration::ZERO,
+                            asked: false,
+                        });
+                    }
+                }
             }
         }
 
@@ -600,6 +654,7 @@ mod tests {
         refuse_disconnect: Cell<bool>,
         refuse_notify: Cell<bool>,
         fast_links: RefCell<Vec<u16>>,
+        security_requests: RefCell<Vec<u16>>,
     }
 
     impl Bench {
@@ -688,9 +743,22 @@ mod tests {
             self.bench.peer.get()
         }
 
-        fn encrypted_links(&self) -> EncryptedLinks {
+        fn encrypted_links(&self) -> LinkHandles {
             let mut links = [None; LINK_CAPACITY];
             if self.bench.peer.get() == Peer::Encrypted {
+                for (slot, handle) in links
+                    .iter_mut()
+                    .zip(1..=self.bench.connections.get() as u16)
+                {
+                    *slot = Some(handle);
+                }
+            }
+            links
+        }
+
+        fn unencrypted_links(&self) -> LinkHandles {
+            let mut links = [None; LINK_CAPACITY];
+            if self.bench.peer.get() == Peer::Connected {
                 for (slot, handle) in links
                     .iter_mut()
                     .zip(1..=self.bench.connections.get() as u16)
@@ -724,6 +792,12 @@ mod tests {
         fn request_fast_link(&mut self, connection: u16) -> anyhow::Result<()> {
             self.bench.operations.borrow_mut().push("fast link");
             self.bench.fast_links.borrow_mut().push(connection);
+            Ok(())
+        }
+
+        fn request_security(&mut self, connection: u16) -> anyhow::Result<()> {
+            self.bench.operations.borrow_mut().push("security");
+            self.bench.security_requests.borrow_mut().push(connection);
             Ok(())
         }
     }
@@ -1253,6 +1327,42 @@ mod tests {
     /// Not on connect, because iOS is still bonding then; not on every tick,
     /// because a refusal would become a storm; and again after the phone
     /// comes back, because the settings died with the old link.
+    #[test]
+    fn an_unpaired_link_is_asked_to_pair_once_after_the_delay() {
+        let (mut phone, bench) = booted();
+        phone.set_enabled(true, RadioClaim::Free);
+        bench.phone_connects();
+        phone.tick(SESSION_TICK);
+        let mut waited = Duration::ZERO;
+        while waited + SESSION_TICK < SECURITY_REQUEST_DELAY {
+            phone.tick(SESSION_TICK);
+            waited += SESSION_TICK;
+        }
+        assert!(
+            bench.security_requests.borrow().is_empty(),
+            "a phone that pairs on its own gets the chance first"
+        );
+        for _ in 0..10 {
+            phone.tick(SESSION_TICK);
+        }
+        assert_eq!(*bench.security_requests.borrow(), [1], "asked once");
+
+        bench.phone_pairs();
+        phone.tick(SESSION_TICK);
+        bench.phone_leaves();
+        phone.tick(SESSION_TICK);
+        bench.phone_connects();
+        bench.phone_pairs();
+        for _ in 0..1000 {
+            phone.tick(SESSION_TICK);
+        }
+        assert_eq!(
+            bench.security_requests.borrow().len(),
+            1,
+            "a link that encrypts in time is never asked"
+        );
+    }
+
     #[test]
     fn a_paired_phone_is_asked_for_the_fast_link_once_per_link() {
         let (mut phone, bench) = booted();

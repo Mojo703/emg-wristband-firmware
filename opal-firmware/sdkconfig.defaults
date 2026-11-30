@@ -27,9 +27,11 @@ CONFIG_BT_NIMBLE_ROLE_OBSERVER=n
 # app can only find a band that is still on the air. These match the link
 # bench (ble-media), where the behaviour was verified on an iPhone.
 CONFIG_BT_NIMBLE_MAX_CONNECTIONS=3
-# One subscription record per notifying characteristic per bonded peer. NimBLE
-# answers an overflow by unpairing the oldest peer.
-CONFIG_BT_NIMBLE_MAX_CCCDS=24
+# One subscription record per notifying characteristic per bonded peer, about
+# ten per peer here. NimBLE answers an overflow of either store by unpairing
+# the oldest peer.
+CONFIG_BT_NIMBLE_MAX_BONDS=8
+CONFIG_BT_NIMBLE_MAX_CCCDS=80
 CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU=517
 # At info level NimBLE prints two lines per notification from inside the
 # notify call; measured on the link bench, that held every notification ~10 ms.
