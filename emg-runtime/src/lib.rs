@@ -36,7 +36,7 @@ pub mod tensor;
 pub use command_grammar::{Command, CommandGrammar};
 #[cfg(feature = "tds")]
 pub use model::{ForwardResult, Model, ModelBufferSizes, ModelBuffers, VerifyBatch, VerifyWindow};
-pub use pipeline::{softmax, Admission, CommitGate, Decision, RejectPipeline, WindowHealth};
+pub use pipeline::{softmax, CommitGate, Decision, RejectPipeline, WindowHealth};
 
 #[cfg(test)]
 mod test_alloc {

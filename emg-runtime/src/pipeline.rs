@@ -3,6 +3,8 @@
 //! than inside it. The 3-of-3 smoothing is a deliberate decision spine, not an
 //! accuracy patch (see the repo's root guidance).
 
+use alloc::vec;
+use alloc::vec::Vec;
 use protocol::WakeState;
 
 /// Softmax over one window's logits, max-subtracted for numeric stability. Lives
@@ -24,20 +26,32 @@ pub fn softmax<const N: usize>(logits: &[f32; N]) -> [f32; N] {
 pub struct Decision {
     pub argmax: u8,
     pub reject_score: f32,
-    pub accepted: bool,
     pub wake_state: WakeState,
-    /// Consecutive above-τ windows held by `argmax` (0..=needed).
-    pub streak: u8,
+    /// `argmax` cleared τ for a full vote but not the threshold every command
+    /// was raised to, so the latch it would have made was held back. Set once
+    /// per held-back vote. A return-stroke offset holds back silently.
+    pub held_back: bool,
 }
 
 /// Reject pipeline. Commands are classes `0..num_commands`; the reject score is the
-/// max softmax over those. A command must clear `tau` for `needed` consecutive
-/// windows before it latches (Active); a miss drops back to Idle.
+/// max softmax over those. A command must clear its threshold for `needed`
+/// consecutive windows before it latches (Active); a miss drops back to Idle.
+///
+/// A command's threshold is τ plus an offset that events raise with
+/// [`RejectPipeline::raise`] and that fades every window. An offset is a share
+/// of the headroom above τ, so it means the same at every sensitivity, and it
+/// is capped so a clear enough score always gets through.
 pub struct RejectPipeline {
-    num_commands: usize,
     pub tau: f32,
     needed: usize,
     vote: VoteState,
+    /// Per command, from the return stroke.
+    offsets: Vec<f32>,
+    /// Every command, from [`RejectPipeline::raise`] with no exception.
+    raised: f32,
+    /// The command scoring above τ but under `raised`, and for how many
+    /// windows in a row.
+    held: Option<(u8, usize)>,
 }
 
 /// The vote's command identity and progress move together. Keeping these as a
@@ -51,25 +65,57 @@ enum VoteState {
 }
 
 impl RejectPipeline {
-    /// Consecutive above-τ windows a command must hold to latch.
+    /// Consecutive above-threshold windows a command must hold to latch.
     pub const NEEDED: usize = 3;
+    /// What a latch raises every other command by, since the return to neutral
+    /// after a gesture reads as the opposite one. Chosen by
+    /// `emg-tds/scripts/experiments/return_stroke.py`.
+    pub const RETURN_STROKE: f32 = 0.5;
+    /// The most any offset can raise a threshold, as a share of the headroom.
+    pub const OFFSET_CAP: f32 = 0.8;
+    /// Per 250 ms window: offsets fade with a time constant of about 2 s.
+    pub const OFFSET_FADE: f32 = 0.88;
 
     pub fn new(num_commands: usize, tau: f32) -> Self {
         Self {
-            num_commands,
             tau,
             needed: Self::NEEDED,
             vote: VoteState::Idle,
+            offsets: vec![0.0; num_commands],
+            raised: 0.0,
+            held: None,
         }
     }
 
     /// Drop any vote in progress, as after a stretch of data the model never saw.
+    /// Offsets stay: whatever raised them still applies.
     pub fn reset(&mut self) {
         self.vote = VoteState::Idle;
+        self.held = None;
+    }
+
+    /// Raise every command's threshold but `except`'s to at least `share` of the
+    /// headroom above τ.
+    pub fn raise(&mut self, except: Option<u8>, share: f32) {
+        let share = share.min(Self::OFFSET_CAP);
+        match except {
+            None => self.raised = self.raised.max(share),
+            Some(except) => {
+                for (command, offset) in self.offsets.iter_mut().enumerate() {
+                    if command != usize::from(except) {
+                        *offset = offset.max(share);
+                    }
+                }
+            }
+        }
     }
 
     pub fn step(&mut self, softmax: &[f32]) -> Decision {
-        let commands = &softmax[..self.num_commands.min(softmax.len())];
+        for offset in &mut self.offsets {
+            *offset *= Self::OFFSET_FADE;
+        }
+        self.raised *= Self::OFFSET_FADE;
+        let commands = &softmax[..self.offsets.len().min(softmax.len())];
         let (argmax, reject_score) = commands.iter().copied().enumerate().fold(
             (0usize, f32::MIN),
             |(best_index, best), (index, value)| {
@@ -80,9 +126,18 @@ impl RejectPipeline {
                 }
             },
         );
-        let above = reject_score >= self.tau;
-
+        let headroom = 1.0 - self.tau;
+        let above = reject_score >= self.tau + self.offsets[argmax].max(self.raised) * headroom;
         let command = argmax as u8;
+
+        let blocked_by_raise = reject_score < self.tau + self.raised * headroom;
+        self.held = (blocked_by_raise && reject_score >= self.tau).then(|| match self.held {
+            Some((held, count)) if held == command => (command, count + 1),
+            _ => (command, 1),
+        });
+        let held_back = self.held.is_some_and(|(_, count)| count == self.needed);
+
+        let was_active = matches!(self.vote, VoteState::Active { .. });
         self.vote = if !above {
             VoteState::Idle
         } else {
@@ -110,23 +165,27 @@ impl RejectPipeline {
             }
         };
 
-        let (accepted, wake_state, streak) = match self.vote {
-            VoteState::Idle => (false, WakeState::Idle, 0),
-            VoteState::Arming { streak, .. } => (false, WakeState::Arming, streak),
-            VoteState::Active { .. } => (true, WakeState::Active, self.needed),
+        let wake_state = match self.vote {
+            VoteState::Idle => WakeState::Idle,
+            VoteState::Arming { .. } => WakeState::Arming,
+            VoteState::Active { command } => {
+                if !was_active {
+                    self.raise(Some(command), Self::RETURN_STROKE);
+                }
+                WakeState::Active
+            }
         };
 
         Decision {
             argmax: command,
             reject_score,
-            accepted,
             wake_state,
-            streak: streak.min(u8::MAX as usize) as u8,
+            held_back,
         }
     }
 }
 
-/// What the front end reports about one window, for [`CommitGate::admit`].
+/// What the front end reports about one window, for [`CommitGate::trusts`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WindowHealth {
     pub first_step_us: u64,
@@ -136,30 +195,20 @@ pub struct WindowHealth {
     pub recoveries: u32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Admission {
-    Score,
-    /// Keep the features flowing but neither score nor commit. `reset` asks the
-    /// caller to drop the reject pipeline's vote.
-    Hold {
-        reset: bool,
-    },
-}
-
-/// Keeps commits off data the model cannot trust: a window with placeholder
-/// samples, a front-end recovery, a hole in the timeline, or the first window
-/// after boot. Any of these holds the next [`CommitGate::HOLD_WINDOWS`] clean
-/// windows too, so the feature filters settle before a vote can start.
+/// Names the windows the model cannot trust: one with placeholder samples, a
+/// front-end recovery, a hole in the timeline, or the first window after boot.
+/// The caller drops the vote on such a window and raises every threshold, so
+/// the feature filters settle before a vote can start on what they produce.
 pub struct CommitGate {
     window_period_us: u64,
     step_period_us: u64,
     expected_first_step_us: Option<u64>,
     recoveries_seen: Option<u32>,
-    clean_windows_to_hold: u8,
 }
 
 impl CommitGate {
-    pub const HOLD_WINDOWS: u8 = 4;
+    /// What an untrusted window raises every threshold by.
+    pub const SETTLE: f32 = RejectPipeline::OFFSET_CAP;
 
     pub fn new(window_period_us: u64, step_period_us: u64) -> Self {
         Self {
@@ -167,11 +216,10 @@ impl CommitGate {
             step_period_us,
             expected_first_step_us: None,
             recoveries_seen: None,
-            clean_windows_to_hold: Self::HOLD_WINDOWS,
         }
     }
 
-    pub fn admit(&mut self, health: WindowHealth) -> Admission {
+    pub fn trusts(&mut self, health: WindowHealth) -> bool {
         let contiguous = self
             .expected_first_step_us
             .is_some_and(|expected| health.first_step_us.abs_diff(expected) < self.step_period_us);
@@ -179,16 +227,7 @@ impl CommitGate {
         self.expected_first_step_us =
             Some(health.first_step_us.saturating_add(self.window_period_us));
         self.recoveries_seen = Some(health.recoveries);
-
-        if health.any_missing || recovered || !contiguous {
-            self.clean_windows_to_hold = Self::HOLD_WINDOWS;
-            return Admission::Hold { reset: true };
-        }
-        if self.clean_windows_to_hold > 0 {
-            self.clean_windows_to_hold -= 1;
-            return Admission::Hold { reset: false };
-        }
-        Admission::Score
+        contiguous && !recovered && !health.any_missing
     }
 }
 
@@ -196,47 +235,106 @@ impl CommitGate {
 mod tests {
     use super::*;
 
+    const TAU: f32 = 0.6;
+
     fn step(pipeline: &mut RejectPipeline, command: usize, score: f32) -> Decision {
         let mut scores = [0.0; 3];
         scores[command] = score;
         pipeline.step(&scores)
     }
 
-    #[test]
-    fn vote_lifecycle_is_closed_and_active_streak_is_bounded() {
-        let mut pipeline = RejectPipeline::new(3, 0.8);
-        let first = step(&mut pipeline, 1, 0.9);
-        assert_eq!((first.wake_state, first.streak), (WakeState::Arming, 1));
-        let second = step(&mut pipeline, 1, 0.9);
-        assert_eq!((second.wake_state, second.streak), (WakeState::Arming, 2));
-        let third = step(&mut pipeline, 1, 0.9);
-        assert_eq!((third.wake_state, third.streak), (WakeState::Active, 3));
-        assert!(third.accepted);
+    fn latch(pipeline: &mut RejectPipeline, command: usize, score: f32) -> Decision {
+        step(pipeline, command, score);
+        step(pipeline, command, score);
+        step(pipeline, command, score)
+    }
 
-        for _ in 0..1_000 {
-            let active = step(&mut pipeline, 1, 0.9);
-            assert_eq!((active.wake_state, active.streak), (WakeState::Active, 3));
-            assert!(active.accepted);
+    fn rest(pipeline: &mut RejectPipeline, windows: usize) {
+        for _ in 0..windows {
+            step(pipeline, 0, 0.1);
         }
     }
 
     #[test]
-    fn command_change_and_rejection_each_leave_active_atomically() {
-        let mut pipeline = RejectPipeline::new(3, 0.8);
-        for _ in 0..3 {
-            step(&mut pipeline, 1, 0.9);
+    fn three_windows_above_tau_latch_and_stay_latched() {
+        let mut pipeline = RejectPipeline::new(2, TAU);
+        assert_eq!(step(&mut pipeline, 1, 0.9).wake_state, WakeState::Arming);
+        assert_eq!(step(&mut pipeline, 1, 0.9).wake_state, WakeState::Arming);
+        for _ in 0..1_000 {
+            assert_eq!(step(&mut pipeline, 1, 0.9).wake_state, WakeState::Active);
         }
+    }
 
-        let changed = step(&mut pipeline, 2, 0.9);
-        assert_eq!(
-            (changed.argmax, changed.wake_state, changed.streak),
-            (2, WakeState::Arming, 1)
-        );
-        assert!(!changed.accepted);
+    #[test]
+    fn command_change_and_rejection_each_leave_active() {
+        let mut pipeline = RejectPipeline::new(3, TAU);
+        latch(&mut pipeline, 1, 0.99);
+        let changed = step(&mut pipeline, 2, 0.99);
+        assert_eq!((changed.argmax, changed.wake_state), (2, WakeState::Arming));
+        assert_eq!(step(&mut pipeline, 2, 0.5).wake_state, WakeState::Idle);
+    }
 
-        let rejected = step(&mut pipeline, 2, 0.7);
-        assert_eq!((rejected.wake_state, rejected.streak), (WakeState::Idle, 0));
-        assert!(!rejected.accepted);
+    #[test]
+    fn reset_drops_a_latched_vote() {
+        let mut pipeline = RejectPipeline::new(2, TAU);
+        latch(&mut pipeline, 1, 0.9);
+        pipeline.reset();
+        assert_eq!(step(&mut pipeline, 1, 0.9).wake_state, WakeState::Arming);
+    }
+
+    #[test]
+    fn a_latch_quietly_holds_back_the_other_command() {
+        let mut pipeline = RejectPipeline::new(2, TAU);
+        latch(&mut pipeline, 0, 0.9);
+        rest(&mut pipeline, 1);
+        let held: Vec<Decision> = (0..4).map(|_| step(&mut pipeline, 1, 0.7)).collect();
+        assert!(held
+            .iter()
+            .all(|decision| decision.wake_state == WakeState::Idle));
+        assert!(held.iter().all(|decision| !decision.held_back));
+    }
+
+    #[test]
+    fn a_raise_on_every_command_reports_one_held_back_vote() {
+        let mut pipeline = RejectPipeline::new(2, TAU);
+        pipeline.raise(None, CommitGate::SETTLE);
+        let held: Vec<Decision> = (0..4).map(|_| step(&mut pipeline, 1, 0.75)).collect();
+        assert!(held
+            .iter()
+            .all(|decision| decision.wake_state == WakeState::Idle));
+        assert_eq!(held.iter().filter(|decision| decision.held_back).count(), 1);
+        assert!(held[2].held_back);
+    }
+
+    #[test]
+    fn a_clear_score_gets_through_a_raised_threshold() {
+        let mut pipeline = RejectPipeline::new(2, TAU);
+        latch(&mut pipeline, 0, 0.9);
+        assert_eq!(latch(&mut pipeline, 1, 0.95).wake_state, WakeState::Active);
+    }
+
+    #[test]
+    fn the_command_that_latched_is_not_raised_so_doubles_stay_easy() {
+        let mut pipeline = RejectPipeline::new(2, TAU);
+        latch(&mut pipeline, 0, 0.9);
+        rest(&mut pipeline, 1);
+        assert_eq!(latch(&mut pipeline, 0, 0.65).wake_state, WakeState::Active);
+    }
+
+    #[test]
+    fn offsets_fade_back_to_tau() {
+        let mut pipeline = RejectPipeline::new(2, TAU);
+        latch(&mut pipeline, 0, 0.9);
+        rest(&mut pipeline, 30);
+        assert_eq!(latch(&mut pipeline, 1, 0.65).wake_state, WakeState::Active);
+    }
+
+    #[test]
+    fn raising_every_command_holds_back_both() {
+        let mut pipeline = RejectPipeline::new(2, TAU);
+        pipeline.raise(None, CommitGate::SETTLE);
+        assert_ne!(latch(&mut pipeline, 0, 0.75).wake_state, WakeState::Active);
+        assert_ne!(latch(&mut pipeline, 1, 0.75).wake_state, WakeState::Active);
     }
 
     const WINDOW_US: u64 = 250_000;
@@ -250,130 +348,48 @@ mod tests {
         }
     }
 
-    fn admissions(
-        gate: &mut CommitGate,
-        windows: impl IntoIterator<Item = WindowHealth>,
-    ) -> Vec<Admission> {
-        windows
-            .into_iter()
-            .map(|health| gate.admit(health))
-            .collect()
-    }
-
-    const HELD: usize = CommitGate::HOLD_WINDOWS as usize;
-
-    #[test]
-    fn the_first_windows_after_boot_are_held_then_scored() {
-        let mut gate = CommitGate::new(WINDOW_US, STEP_US);
-        let seen = admissions(&mut gate, (0..8).map(clean));
-        assert_eq!(seen[0], Admission::Hold { reset: true });
-        assert!(seen[1..=HELD]
-            .iter()
-            .all(|&admission| admission == Admission::Hold { reset: false }));
-        assert!(seen[HELD + 1..]
-            .iter()
-            .all(|&admission| admission == Admission::Score));
-    }
-
     fn settled_gate() -> CommitGate {
         let mut gate = CommitGate::new(WINDOW_US, STEP_US);
-        admissions(&mut gate, (0..=HELD as u64).map(clean));
-        assert_eq!(gate.admit(clean(HELD as u64 + 1)), Admission::Score);
+        assert!(!gate.trusts(clean(0)), "the first window after boot");
+        assert!(gate.trusts(clean(1)));
         gate
     }
 
-    fn assert_holds_after(degraded: WindowHealth, next: u64) {
+    #[test]
+    fn a_window_with_placeholder_samples_is_not_trusted() {
         let mut gate = settled_gate();
-        assert_eq!(gate.admit(degraded), Admission::Hold { reset: true });
-        let after = admissions(&mut gate, (next..next + HELD as u64 + 1).map(clean));
-        assert!(after[..HELD]
-            .iter()
-            .all(|&admission| admission == Admission::Hold { reset: false }));
-        assert_eq!(after[HELD], Admission::Score);
+        assert!(!gate.trusts(WindowHealth {
+            any_missing: true,
+            ..clean(2)
+        }));
+        assert!(gate.trusts(clean(3)));
     }
 
     #[test]
-    fn a_window_with_placeholder_samples_holds_commits() {
-        let start = HELD as u64 + 2;
-        assert_holds_after(
-            WindowHealth {
-                any_missing: true,
-                ..clean(start)
-            },
-            start + 1,
-        );
-    }
-
-    #[test]
-    fn a_front_end_recovery_holds_commits() {
-        let start = HELD as u64 + 2;
+    fn a_front_end_recovery_is_not_trusted() {
+        let mut gate = settled_gate();
         let recovered = |window| WindowHealth {
             recoveries: 1,
             ..clean(window)
         };
-        let mut gate = settled_gate();
-        assert_eq!(
-            gate.admit(recovered(start)),
-            Admission::Hold { reset: true }
-        );
-        let after = admissions(
-            &mut gate,
-            (start + 1..start + HELD as u64 + 2).map(recovered),
-        );
-        assert_eq!(after[HELD], Admission::Score);
+        assert!(!gate.trusts(recovered(2)));
+        assert!(gate.trusts(recovered(3)));
     }
 
     #[test]
-    fn a_dropped_window_holds_commits() {
-        let start = HELD as u64 + 3;
-        assert_holds_after(clean(start), start + 1);
+    fn a_dropped_window_is_not_trusted() {
+        let mut gate = settled_gate();
+        assert!(!gate.trusts(clean(3)));
+        assert!(gate.trusts(clean(4)));
     }
 
     #[test]
     fn grid_jitter_under_one_step_is_not_a_gap() {
         let mut gate = settled_gate();
-        let next = clean(HELD as u64 + 2);
-        let jittered = WindowHealth {
+        let next = clean(2);
+        assert!(gate.trusts(WindowHealth {
             first_step_us: next.first_step_us + STEP_US - 1,
             ..next
-        };
-        assert_eq!(gate.admit(jittered), Admission::Score);
-    }
-
-    #[test]
-    fn a_degraded_window_inside_a_hold_restarts_it() {
-        let mut gate = settled_gate();
-        let start = HELD as u64 + 2;
-        assert_eq!(
-            gate.admit(WindowHealth {
-                any_missing: true,
-                ..clean(start)
-            }),
-            Admission::Hold { reset: true }
-        );
-        gate.admit(clean(start + 1));
-        assert_eq!(
-            gate.admit(WindowHealth {
-                any_missing: true,
-                ..clean(start + 2)
-            }),
-            Admission::Hold { reset: true }
-        );
-        let after = admissions(&mut gate, (start + 3..start + 4 + HELD as u64).map(clean));
-        assert!(after[..HELD]
-            .iter()
-            .all(|&admission| admission != Admission::Score));
-        assert_eq!(after[HELD], Admission::Score);
-    }
-
-    #[test]
-    fn reset_drops_a_latched_vote() {
-        let mut pipeline = RejectPipeline::new(3, 0.8);
-        for _ in 0..3 {
-            step(&mut pipeline, 1, 0.9);
-        }
-        pipeline.reset();
-        let after = step(&mut pipeline, 1, 0.9);
-        assert_eq!((after.wake_state, after.streak), (WakeState::Arming, 1));
+        }));
     }
 }

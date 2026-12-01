@@ -28,7 +28,7 @@ impl Sensitivity {
     /// The reject threshold τ this preset gates commands with.
     pub fn tau(self) -> f32 {
         match self {
-            Sensitivity::Low => 0.6,
+            Sensitivity::Low => 0.7,
             Sensitivity::Medium => 0.4,
             Sensitivity::High => 0.3,
         }

@@ -2,9 +2,10 @@
 //!
 //! Two ADS1298s sample 16 EMG channels on their own thread. The wearer's
 //! calibrated model, read from flash at boot, scores each window, and the reject
-//! pipeline decides when an atom latches. One atom or the same atom twice makes
-//! a command (`emg_runtime::command_grammar`), held back if the IMU saw the arm
-//! moving hard while it was made. A command goes to the phone as a BLE HID
+//! pipeline decides when an atom latches. A latch, hard arm motion seen by the
+//! IMU, or an untrusted window raises the pipeline's thresholds for a while.
+//! One atom or the same atom twice makes a command
+//! (`emg_runtime::command_grammar`). A command goes to the phone as a BLE HID
 //! media key and a gesture notification. The phone app remaps gestures and
 //! sets sensitivity over the band's settings service. Logs go to the
 //! USB-Serial-JTAG console.
@@ -38,7 +39,7 @@ use calibration_flow::active_gesture_from_index;
 use config::{Settings, Store};
 use emg_runtime::band_features::{FEATURE_COUNT, WINDOW_SAMPLES};
 use emg_runtime::calibration::CalibrationModel;
-use emg_runtime::{Admission, Command, CommandGrammar, CommitGate, RejectPipeline, WindowHealth};
+use emg_runtime::{Command, CommandGrammar, CommitGate, RejectPipeline, WindowHealth};
 use esp_idf_svc::hal::delay::FreeRtos;
 use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::nvs::EspDefaultNvsPartition;
@@ -120,8 +121,6 @@ struct App {
     pipeline: RejectPipeline,
     gate: CommitGate,
     grammar: CommandGrammar,
-    /// The IMU saw hard motion since the open command window began.
-    moved_during_command: bool,
     motion: Option<MotionMonitor>,
     health: health::Health,
     classifier: Option<Box<Classifier>>,
@@ -344,7 +343,6 @@ impl App {
                 1_000_000 / adc::ads1298::SAMPLE_RATE_HZ as u64,
             ),
             grammar: CommandGrammar::new(single_tau(settings.sensitivity.tau())),
-            moved_during_command: false,
             motion,
             health,
             store,
@@ -482,7 +480,7 @@ impl App {
             first_step_us,
         } = window;
         let moving = self.motion.as_ref().is_some_and(MotionMonitor::take_moving);
-        let admission = self.gate.admit(WindowHealth {
+        let trusted = self.gate.trusts(WindowHealth {
             first_step_us,
             any_missing: missing.iter().any(|&bits| bits != 0),
             recoveries: self.source.as_ref().map_or(0, AdcSource::recoveries),
@@ -499,12 +497,11 @@ impl App {
             .as_mut()
             .and_then(|classifier| classifier.features.push_window(&packed_wire));
         self.forward_window(packed_wire, missing, first_step_us);
-        match (admission, features) {
-            (Admission::Score, Some(features)) => {
-                self.classify(&features, first_step_us, moving, started_at)
-            }
-            (Admission::Hold { reset: true }, _) => self.reset_decisions(),
-            _ => {}
+        if !trusted {
+            self.reset_decisions();
+            self.pipeline.raise(None, CommitGate::SETTLE);
+        } else if let Some(features) = features {
+            self.classify(&features, first_step_us, moving, started_at);
         }
         self.publish_feedback_state();
     }
@@ -594,24 +591,26 @@ impl App {
             .model
             .scores(features, &mut logits, &mut probabilities);
         let inference_us = scoring_started_at.elapsed().as_micros() as u64;
+        if moving {
+            self.pipeline.raise(None, MOTION_RAISE);
+        }
         let decision = self.pipeline.step(&probabilities);
+        if decision.held_back {
+            self.on_held_back(decision.argmax);
+        }
 
         let latched = committed_class(decision.wake_state, decision.argmax);
-        if self.grammar.open_atom().is_some() {
-            self.moved_during_command |= moving;
-        }
         if latched != self.latched {
             self.commanded = None;
             if let Some(atom) = latched {
-                self.on_latch(atom, first_step_us, decision.reject_score, moving);
+                self.on_latch(atom, first_step_us, decision.reject_score);
             }
         } else if latched.is_some() && latched == self.grammar.open_atom() {
             self.grammar.hold(decision.reject_score);
         }
         self.latched = latched;
         if let Some(command) = self.grammar.expire(first_step_us) {
-            self.issue(command, self.moved_during_command);
-            self.moved_during_command = false;
+            self.issue(command);
         }
 
         let source = self
@@ -630,31 +629,30 @@ impl App {
     fn reset_decisions(&mut self) {
         self.pipeline.reset();
         self.grammar.reset();
-        self.moved_during_command = false;
         self.latched = None;
         self.commanded = None;
     }
 
-    fn on_latch(&mut self, atom: u8, onset_us: u64, score: f32, moving: bool) {
+    fn on_latch(&mut self, atom: u8, onset_us: u64, score: f32) {
         let Some(gesture) = active_gesture_from_index(atom) else {
             return;
         };
         info!("atom {gesture:?} latched");
         self.notify(GestureEventKind::Atom, gesture, false, None, false);
-        match self.grammar.latch(atom, onset_us, score) {
-            Some(command @ Command::Double(_)) => {
-                self.issue(command, self.moved_during_command || moving);
-                self.moved_during_command = false;
-            }
-            Some(single) => {
-                self.issue(single, self.moved_during_command);
-                self.moved_during_command = moving;
-            }
-            None => self.moved_during_command = moving,
+        if let Some(command) = self.grammar.latch(atom, onset_us, score) {
+            self.issue(command);
         }
     }
 
-    fn issue(&mut self, command: Command, moved: bool) {
+    fn on_held_back(&mut self, atom: u8) {
+        let Some(gesture) = active_gesture_from_index(atom) else {
+            return;
+        };
+        info!("atom {gesture:?} held back by a raised threshold");
+        self.notify(GestureEventKind::HeldBack, gesture, false, None, false);
+    }
+
+    fn issue(&mut self, command: Command) {
         let (atom, double) = match command {
             Command::Single(atom) => (atom, false),
             Command::Double(atom) => (atom, true),
@@ -668,17 +666,6 @@ impl App {
             self.notify(GestureEventKind::Unbound, gesture, double, None, false);
             return;
         };
-        if moved {
-            info!("{gesture:?} {times} -> {key:?} held back: the arm was moving");
-            self.notify(
-                GestureEventKind::HeldBack,
-                gesture,
-                double,
-                Some(key),
-                false,
-            );
-            return;
-        }
         self.commanded = Some(key);
         let press = if self.recording.connection.is_some() {
             info!("command while recording, kept off HID: {gesture:?} {times}");
@@ -948,6 +935,9 @@ fn load_classifier(wearer_models: Option<&WearerModelStore>) -> Option<Box<Class
         }
     }
 }
+
+/// What a window of hard arm motion raises every threshold by.
+const MOTION_RAISE: f32 = RejectPipeline::OFFSET_CAP;
 
 /// Singles fire on one latch, so they need this much more confidence than the
 /// spine's threshold. A judgement, not a measurement.
