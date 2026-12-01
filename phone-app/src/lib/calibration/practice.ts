@@ -151,7 +151,7 @@ export class Practice {
         break;
       }
       case 'heldBack':
-        this.#miss({ kind: 'moving' }, 'moving');
+        if (this.latchedAt === null) this.#miss({ kind: 'moving' }, 'moving');
         break;
     }
   }

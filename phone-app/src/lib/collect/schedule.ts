@@ -25,6 +25,7 @@ export const NEGATIVE_KINDS: readonly NegativeKind[] = [
   { label: 'grip', instruction: 'Squeeze about 5 times.', colorProperty: '--negative-grip' },
   { label: 'pole_plant', instruction: 'Pole plant about 5 times.', colorProperty: '--negative-pole-plant' },
   { label: 'arm_swing', instruction: 'Swing your arm about 15 times.', colorProperty: '--negative-arm-swing' },
+  { label: 'grip_adjust', instruction: 'Adjust your grip about 10 times.', colorProperty: '--negative-grip-adjust' },
 ];
 
 /** The colour a direction's lane and blocks are drawn in. */

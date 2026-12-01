@@ -12,8 +12,7 @@ import {
   type SchedulePlan,
 } from '../collect/schedule.ts';
 
-/** Four rounds of 20 s of cues then 20 s of one negative kind, so every kind
- * comes up once. */
+/** One round per negative kind: 20 s of cues, then 20 s of that kind. */
 export const CALIBRATION_PLAN: SchedulePlan = {
   cueSegmentMs: 20_000,
   negativeBlockMs: 20_000,
@@ -21,10 +20,11 @@ export const CALIBRATION_PLAN: SchedulePlan = {
   gapAfterNegativeMs: 3_000,
   firstCueNotBeforeMs: 2_000,
 };
-export const CALIBRATION_DURATION_MS = 4 * (CALIBRATION_PLAN.cueSegmentMs + CALIBRATION_PLAN.negativeBlockMs);
+export const CALIBRATION_DURATION_MS =
+  NEGATIVE_KINDS.length * (CALIBRATION_PLAN.cueSegmentMs + CALIBRATION_PLAN.negativeBlockMs);
 const NOTE_SPACING_MS = 2_500;
-/** Gives four cues of each forward and back hold, with both directions in every round. */
-export const CALIBRATION_SEED = 227;
+/** Gives five cues of each forward and back hold, with both directions in every round. */
+export const CALIBRATION_SEED = 603;
 
 export function calibrationSchedule(seed: number): Schedule {
   const notes: MapNote[] = [];

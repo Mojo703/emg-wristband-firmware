@@ -68,10 +68,35 @@ test('a miss keeps the same attempt up and is noted on it', () => {
 test('a command while an outcome shows is a stray, not an attempt', () => {
   const verification = new Verification(0);
   const expected = verification.expected;
+  verification.receive(event('atom', expected.gesture), 0);
   verification.receive(event('command', expected.gesture, expected.double), 0);
   verification.receive(event('command', expected.gesture, expected.double), 500);
   assert.equal(verification.attempts.length, 1);
   assert.equal(verification.strays, 1);
+});
+
+test('a command whose latch came before the attempt is a stray', () => {
+  const verification = new Verification(0);
+  const first = verification.expected;
+  verification.receive(event('atom', first.gesture), 0);
+  verification.receive(event('command', first.gesture, first.double), 100);
+  verification.receive(event('atom', first.gesture), 200);
+  verification.tick(100 + OUTCOME_SHOWN_MS);
+  verification.receive(event('command', first.gesture, first.double), 2300);
+  assert.equal(verification.attempts.length, 1);
+  assert.equal(verification.strays, 1);
+});
+
+test('a held-back latch leaves a pending command and its bar alone', () => {
+  const verification = new Verification(0);
+  const expected = verification.expected;
+  verification.receive(event('atom', expected.gesture), 0);
+  verification.receive(event('heldBack', expected.gesture), 500);
+  assert.equal(verification.latchedAt, 0);
+  assert.equal(verification.feedback, null);
+  verification.receive(event('command', expected.gesture, expected.double), 2000);
+  assert.equal(verification.attempts[0]!.outcome, 'right');
+  assert.equal(verification.attempts[0]!.heldBack, 1);
 });
 
 test('a run finishes after its last outcome has shown', () => {
@@ -79,6 +104,7 @@ test('a run finishes after its last outcome has shown', () => {
   let now = 0;
   while (verification.index < verification.schedule.length) {
     const expected = verification.expected;
+    verification.receive(event('atom', expected.gesture), now);
     verification.receive(event('command', expected.gesture, expected.double), now);
     assert.equal(verification.finished, false);
     now += OUTCOME_SHOWN_MS;

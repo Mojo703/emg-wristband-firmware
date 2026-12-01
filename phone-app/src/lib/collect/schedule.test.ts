@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { DEFAULT_PLAN, GESTURE_CLASSES, buildSchedule } from './schedule.ts';
+import { DEFAULT_PLAN, GESTURE_CLASSES, NEGATIVE_KINDS, buildSchedule } from './schedule.ts';
 
 const notes = Array.from({ length: 400 }, (_, index) => ({ time_ms: 500 + index * 750 }));
 const duration = 300_000;
@@ -37,7 +37,7 @@ test('every lane gets cues and negatives fill the planned share', () => {
   const negativeMs = negatives.reduce((sum, block) => sum + block.endMs - block.startMs, 0);
   assert.ok(Math.abs(negativeMs / duration - 0.4) < 0.05);
   assert.deepEqual(
-    new Set(negatives.slice(0, 4).map((block) => block.kindIndex)),
-    new Set([0, 1, 2, 3]),
+    new Set(negatives.slice(0, NEGATIVE_KINDS.length).map((block) => block.kindIndex)),
+    new Set(NEGATIVE_KINDS.map((_, index) => index)),
   );
 });

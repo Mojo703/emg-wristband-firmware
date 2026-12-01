@@ -120,12 +120,12 @@ export class Verification {
         break;
       case 'command':
       case 'unbound':
-        this.#resolve({ gesture: event.gesture, double: event.double }, now);
+        if (this.latchedAt === null) this.strays += 1;
+        else this.#resolve({ gesture: event.gesture, double: event.double }, now);
         break;
       case 'heldBack':
         this.#heldBack += 1;
-        this.feedback = { kind: 'moving' };
-        this.latchedAt = null;
+        if (this.latchedAt === null) this.feedback = { kind: 'moving' };
         break;
     }
   }

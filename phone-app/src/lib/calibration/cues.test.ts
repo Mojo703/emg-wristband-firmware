@@ -73,5 +73,5 @@ test('no cue starts until the rest after a negative block is over', () => {
 test('the calibration seed gives every hold the same number of cues', () => {
   const counts = [0, 0, 0, 0];
   for (const cue of calibrationSchedule(CALIBRATION_SEED).cues) counts[cue.classIndex]!++;
-  assert.deepEqual(counts, [4, 4, 4, 4]);
+  assert.deepEqual(counts, [5, 5, 5, 5]);
 });
