@@ -61,9 +61,15 @@ export const SENSITIVITIES: readonly { readonly code: number; readonly label: st
 ];
 
 /** `protocol::CalibrationGesture::index` to the label the dashboard uses. */
-const GESTURE_LABELS: readonly string[] = ['Pronation', 'Supination', 'Pole tip forward', 'Pole tip back', 'Tip center'];
+const GESTURE_LABELS: readonly string[] = ['Pronation', 'Supination', 'Up Gesture', 'Down Gesture', 'Tip center'];
+/** What the wearer is told to do to make a gesture, for the two the band scores. */
+const GESTURE_PROMPTS: Readonly<Record<number, string>> = { 2: 'Tilt hand up', 3: 'Tilt hand down' };
 export const TIP_FORWARD = 2;
 export const TIP_BACK = 3;
+
+export function gesturePrompt(gesture: number): string {
+  return GESTURE_PROMPTS[gesture] ?? gestureLabel(gesture);
+}
 
 export function gestureLabel(gesture: number): string {
   return GESTURE_LABELS[gesture] ?? `Gesture ${gesture}`;

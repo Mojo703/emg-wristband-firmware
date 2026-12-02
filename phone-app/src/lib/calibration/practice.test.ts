@@ -120,7 +120,7 @@ test('repeated misses add a hint, then offer recalibration, without leaving the 
     assert.equal(practice.hint !== null, miss >= MISSES_BEFORE_HINT);
     assert.equal(practice.offersRecalibration, miss >= MISSES_BEFORE_RECALIBRATE_OFFER);
   }
-  assert.match(practice.hint ?? '', /pole tip stop/);
+  assert.match(practice.hint ?? '', /hand stop/);
   assert.equal(practice.stage, 'turn');
   practice.receive(event('command', FORWARD), 9000);
   assert.equal(practice.hint, null);

@@ -19,7 +19,7 @@ export interface Step {
   readonly toFrame: number;
 }
 
-/** The rendered frames: 0 to `TILTED_FRAME` move the pole tip with the hand
+/** The rendered frames: 0 to `TILTED_FRAME` tilt the hand while it stays
  * closed, the rest snap the fingers out. */
 export const LAST_FRAME = 12;
 export const TILTED_FRAME = 9;
@@ -35,11 +35,11 @@ export const LEAD_MS = 900;
 export const REACTION_MS = 1000;
 
 export function gestureSteps(command: PracticeCommand): Step[] {
-  const direction = command.gesture === TIP_FORWARD ? 'forward' : 'back';
+  const direction = command.gesture === TIP_FORWARD ? 'up' : 'down';
   const waitMs = command.double ? DOUBLE_WAIT_MS : SINGLE_WAIT_MS;
   const wait = `Wait ${waitMs / 1000} s`;
   const once: Step[] = [
-    { kind: 'move', label: `Move the pole tip ${direction}`, short: 'Move', hint: 'Fingers stay closed on the pole. Then stop.', durationMs: MOVE_MS, pauseAfterMs: PAUSE_MS, fromFrame: 0, toFrame: TILTED_FRAME },
+    { kind: 'move', label: `Tilt hand ${direction}`, short: 'Move', hint: 'Fingers stay closed on the pole. Then stop.', durationMs: MOVE_MS, pauseAfterMs: PAUSE_MS, fromFrame: 0, toFrame: TILTED_FRAME },
     { kind: 'out', label: 'Fingers out', short: 'Out', hint: 'Index and middle finger, straight out, in one quick motion.', durationMs: SNAP_MS, pauseAfterMs: 0, fromFrame: TILTED_FRAME, toFrame: LAST_FRAME },
     { kind: 'wait', label: wait, short: `${waitMs / 1000} s`, hint: 'Keep them out. Nothing else moves.', durationMs: waitMs, pauseAfterMs: 0, fromFrame: LAST_FRAME, toFrame: LAST_FRAME },
     { kind: 'in', label: 'Fingers in', short: 'In', hint: 'Close them fully on the pole. The pole stays where it is.', durationMs: SNAP_MS, pauseAfterMs: PAUSE_MS, fromFrame: LAST_FRAME, toFrame: TILTED_FRAME },

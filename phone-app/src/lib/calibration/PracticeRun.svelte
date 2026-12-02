@@ -3,7 +3,7 @@
   import { connection } from '../band/connection.svelte.ts';
   import { TIP_BACK, TIP_FORWARD, type GestureEvent } from '../band/protocol.ts';
   import GestureDemo from './GestureDemo.svelte';
-  import { COMMAND_WINDOW_MS, HINTS, Practice, STILLNESS_MS, commandLabel, missFor, targetFor, type Feedback, type PracticeCommand } from './practice.ts';
+  import { COMMAND_WINDOW_MS, HINTS, Practice, STILLNESS_MS, commandLabel, commandPrompt, missFor, targetFor, type Feedback, type PracticeCommand } from './practice.ts';
   import StepsGuide from './StepsGuide.svelte';
   import { TONES, play } from '../sound.ts';
   import { gestureSteps } from './steps.ts';
@@ -22,7 +22,7 @@
   const TICK_MILLIS = 50;
   const lower = (text: string): string => text.toLowerCase();
   const forward = (command: PracticeCommand): boolean => command.gesture === TIP_FORWARD;
-  const tabLabel = (command: PracticeCommand): string => `${forward(command) ? 'Forward' : 'Back'}${command.double ? ' twice' : ''}`;
+  const tabLabel = (command: PracticeCommand): string => `${forward(command) ? 'Up' : 'Down'}${command.double ? ' twice' : ''}`;
 
   // svelte-ignore state_referenced_locally
   const practice = new Practice([TIP_FORWARD, TIP_BACK], singlesGuided);
@@ -146,7 +146,7 @@
     </nav>
     <div class="stack instruction">
       {#each practice.commands as command, index (index)}
-        <p class:away={index !== view.index}>{commandLabel(command)}</p>
+        <p class:away={index !== view.index}>{commandPrompt(command)}</p>
       {/each}
     </div>
     <div class="dots" role="progressbar" aria-valuemin="0" aria-valuemax={current.target} aria-valuenow={current.right}>

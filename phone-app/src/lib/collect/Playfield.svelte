@@ -128,8 +128,10 @@
   } as const;
   /** How long the arrow on a gesture block takes to swipe, hold and fade. */
   const SWIPE_MS = 2000;
-  /** The arrow on a block is a reminder, so it stays faint. */
+  /** The arrow on a block is a reminder: faint, and fainter the longer the game has run. */
   const SWIPE_STRENGTH = 0.5;
+  const SWIPE_FAINTEST = 0.15;
+  const SWIPE_FADES_OVER_MS = 90_000;
 
   /** `direction`'s swipe, `size` across and centred on the point, drawn as far
    * along its curve as `drawn` with its head at the tip. */
@@ -214,7 +216,8 @@
         if (size >= 14) {
           const cycle = (at % SWIPE_MS) / SWIPE_MS;
           context.strokeStyle = '#ffffff';
-          context.globalAlpha = SWIPE_STRENGTH * smooth((1 - cycle) / 0.3);
+          const strength = compact ? SWIPE_STRENGTH : SWIPE_STRENGTH - (SWIPE_STRENGTH - SWIPE_FAINTEST) * smooth(at / SWIPE_FADES_OVER_MS);
+          context.globalAlpha = strength * smooth((1 - cycle) / 0.3);
           drawSwipe(context, lane.direction, laneOf(cue.classIndex) * laneWidth + laneWidth / 2, (shownTop + bottom) / 2, size, 0.25 + 0.75 * smooth(cycle / 0.45), 2);
         }
         context.globalAlpha = 1;

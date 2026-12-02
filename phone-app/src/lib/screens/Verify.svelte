@@ -3,7 +3,7 @@
   import { connection } from '../band/connection.svelte.ts';
   import GestureDemo from '../calibration/GestureDemo.svelte';
   import ScreenHeader from './ScreenHeader.svelte';
-  import { COMMAND_WINDOW_MS, commandLabel, type PracticeCommand } from '../calibration/practice.ts';
+  import { COMMAND_WINDOW_MS, commandLabel, commandPrompt, type PracticeCommand } from '../calibration/practice.ts';
   import { gestureSteps } from '../calibration/steps.ts';
   import { TONES, play } from '../sound.ts';
   import {
@@ -163,7 +163,7 @@
     </div>
     <div class="stack instruction">
       {#each VERIFY_COMMANDS as command (commandLabel(command))}
-        <p class:away={!sameCommand(command, view.expected)}>{commandLabel(command)}</p>
+        <p class:away={!sameCommand(command, view.expected)}>{commandPrompt(command)}</p>
       {/each}
     </div>
     <GestureDemo

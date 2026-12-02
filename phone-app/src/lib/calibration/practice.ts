@@ -3,7 +3,7 @@
 // latch and command; this only reacts to what the band reports. It never times
 // the wearer out and a miss costs nothing.
 
-import { gestureLabel, type GestureEvent } from '../band/protocol.ts';
+import { gestureLabel, gesturePrompt, type GestureEvent } from '../band/protocol.ts';
 
 export const SINGLE_TARGET = 3;
 export const DOUBLE_TARGET = 2;
@@ -21,7 +21,9 @@ export interface PracticeCommand {
   readonly double: boolean;
 }
 
+/** A command's name, and what the wearer is told to do to make it. */
 export const commandLabel = (command: PracticeCommand): string => `${gestureLabel(command.gesture)}${command.double ? ' twice' : ''}`;
+export const commandPrompt = (command: PracticeCommand): string => `${gesturePrompt(command.gesture)}${command.double ? ' twice' : ''}`;
 
 export type Feedback =
   | { readonly kind: 'right'; readonly detected: PracticeCommand }
@@ -34,7 +36,7 @@ export type Miss = 'otherDirection' | 'once' | 'twice' | 'nothing' | 'moving';
 /** What to try after the same kind of miss keeps happening. The band reports
  * only the outcome, so a hint is advice, not a reading of which part went wrong. */
 export const HINTS: Record<Miss, string | null> = {
-  otherDirection: 'Let the pole tip stop before your fingers go out.',
+  otherDirection: 'Let your hand stop before your fingers go out.',
   once: 'Fingers fully in, and back to neutral, before the second one.',
   twice: 'One movement only. Keep your fingers out for the whole wait.',
   nothing: 'Keep your fingers out for the whole wait.',

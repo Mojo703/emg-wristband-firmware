@@ -20,6 +20,7 @@
   import GameDemo from '../calibration/GameDemo.svelte';
   import { contactFromSnapshot, type Contact } from '../calibration/contact.ts';
   import StepsGuide from '../calibration/StepsGuide.svelte';
+  import { calibrationView } from '../calibration/view.ts';
   import ScreenHeader from './ScreenHeader.svelte';
   import Playfield from '../collect/Playfield.svelte';
   import type { Schedule } from '../collect/schedule.ts';
@@ -48,9 +49,9 @@
     tooFewRows: 'Not enough of each movement was recorded.',
     noFrontEnd: "The band's sensors are not running. Restart the band and try again.",
     noMemory: 'The band has no memory free for calibration.',
-    fitFailed: 'The fit did not produce a usable model. Start again.',
+    fitFailed: 'The fit did not produce a usable model. Retry Calibration.',
     saveFailed: 'The band could not store the model.',
-    outOfOrder: 'The band lost track of the session. Start again.',
+    outOfOrder: 'The band lost track of the session. Retry Calibration.',
   };
 
   const screen = new ScreenAwake();
@@ -85,12 +86,22 @@
   const status = $derived(connection.calibration);
   const phase = $derived(status?.phase ?? 'idle');
   const running = $derived(schedule !== null);
-  const collecting = $derived(phase === 'collecting' && !cancelled && asked !== 'begin');
-  const settling = $derived((phase === 'settling' || asked === 'begin') && !cancelled);
   const ready = $derived(connection.connected && connection.band.calibrates);
-  const atContactCheck = $derived(
-    ready && !guiding && !running && !settling && !collecting && asked !== 'fit' && phase !== 'fitting' && phase !== 'fitted' && !(phase === 'saved' && savedHere),
+  const view = $derived(
+    calibrationView({
+      connected: connection.connected,
+      calibrates: connection.band.calibrates,
+      phase,
+      failure: status?.failure ?? 'none',
+      running,
+      cuesFinished,
+      cancelled,
+      asked,
+      savedHere,
+      guiding,
+    }),
   );
+  const settling = $derived(view === 'settling');
   const unreliable = (percent: number | null | undefined): boolean => percent != null && percent < RELIABLE_PERCENT;
   const worthRepeating = $derived(status?.accuracyPercent.some(unreliable) ?? false);
   const unsavable = (percent: number | null | undefined): boolean => percent != null && percent < SAVABLE_PERCENT;
@@ -241,24 +252,24 @@
 <main class="shell">
   <ScreenHeader title="Calibration" onBack={leave}>
     {#snippet action()}
-      {#if atContactCheck && guideSeen}
+      {#if view === 'contact' && guideSeen}
         <button onclick={() => (guiding = true)}>Step by step</button>
       {/if}
     {/snippet}
   </ScreenHeader>
 
-  {#if !connection.connected}
+  {#if view === 'disconnected'}
     <p class="muted">Connect the band from the menu first.</p>
-  {:else if !connection.band.calibrates}
+  {:else if view === 'unsupported'}
     <p class="muted">This band's firmware cannot calibrate.</p>
-  {:else if running && schedule !== null}
+  {:else if view === 'game' && schedule !== null}
     <p class="instruction">{positionMs === null ? '' : instructionAt(schedule, positionMs)}</p>
     <Playfield {schedule} position={() => positionMs} onFrame={() => undefined} lanesByDirection paced />
     <div class="row">
       <span class="muted">{Math.round((positionMs ?? 0) / 1000)} of {CALIBRATION_DURATION_MS / 1000} s</span>
       <button onclick={cancel}>Cancel</button>
     </div>
-  {:else if settling || (collecting && status?.failure === 'none' && !cuesFinished)}
+  {:else if view === 'settling' || view === 'ready'}
     <!-- The game plays in small while the band settles. Once it has, it waits here for the first cue. -->
     <div class="stack instruction">
       <p class:away={!settling}>Hold still and watch</p>
@@ -275,22 +286,22 @@
       >
       <button onclick={cancel}>Cancel</button>
     </div>
-  {:else if phase === 'fitting' || asked === 'fit'}
+  {:else if view === 'fitting'}
     <p class="instruction">Fitting your model</p>
     <progress max="100" value={phase === 'fitting' ? (status?.progressPercent ?? 0) : 0}></progress>
-  {:else if collecting && status?.failure === 'tooFewRows'}
+  {:else if view === 'tooFewRows'}
     <p>{FAILURES.tooFewRows}</p>
     <div class="row">
       <button class="oval-button" onclick={startCues}>Record more</button>
       <button onclick={cancel}>Cancel</button>
     </div>
-  {:else if collecting}
+  {:else if view === 'fitUnanswered'}
     <p>The band did not start fitting.</p>
     <div class="row">
       <button class="oval-button" onclick={() => ask('fit')}>Try again</button>
       <button onclick={cancel}>Cancel</button>
     </div>
-  {:else if phase === 'fitted' && status !== null}
+  {:else if view === 'results' && status !== null}
     <p class="instruction verdict" class:weak={worthRepeating} class:refused={tooWeak}>
       {tooWeak ? 'Needs Recalibration' : worthRepeating ? 'Weak calibration' : 'Good calibration'}
     </p>
@@ -309,25 +320,25 @@
     </table>
     <!-- Always takes its line, so the buttons sit in one place for either verdict. -->
     <div class="stack">
-      <p class:away={!worthRepeating || tooWeak}>Start over for more reliable commands.</p>
-      <p class:away={!tooWeak}>A movement scored under {SAVABLE_PERCENT}%. Start over.</p>
+      <p class:away={!worthRepeating || tooWeak}>Retry for more reliable commands.</p>
+      <p class:away={!tooWeak}>A movement scored under {SAVABLE_PERCENT}%. Retry.</p>
     </div>
     <div class="row">
       <button class="oval-button" disabled={tooWeak || asked === 'save'} onclick={save}>Save</button>
-      <button onclick={begin}>Start over</button>
+      <button onclick={begin}>Retry</button>
     </div>
-  {:else if phase === 'saved' && savedHere}
+  {:else if view === 'saved'}
     <p>Saved. The band now uses your calibration.</p>
-  {:else if guiding}
+  {:else if view === 'guide'}
     <section>
       <StepsGuide
         command={{ gesture: TIP_FORWARD, double: false }}
         doneLabel="Start calibration"
-        note="Pole tip back is the same movement, the other way."
+        note="The Down Gesture is the same movement, the other way."
         onDone={finishGuide}
       />
     </section>
-  {:else}
+  {:else if view === 'contact'}
     {#if phase === 'failed' && status !== null}
       <p class="bad">{FAILURES[status.failure]}</p>
     {/if}

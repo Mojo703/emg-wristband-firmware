@@ -7,10 +7,10 @@ export interface GestureClass {
 }
 
 export const GESTURE_CLASSES: readonly GestureClass[] = [
-  { id: 'radial_deviation_held_one_second', label: 'Pole tip forward 1 s', direction: 'forward', holdMs: 1000, color: '#2ea043' },
-  { id: 'radial_deviation_held_two_seconds', label: 'Pole tip forward 2 s', direction: 'forward', holdMs: 2000, color: '#1b7a8c' },
-  { id: 'ulnar_deviation_held_one_second', label: 'Pole tip back 1 s', direction: 'back', holdMs: 1000, color: '#8957e5' },
-  { id: 'ulnar_deviation_held_two_seconds', label: 'Pole tip back 2 s', direction: 'back', holdMs: 2000, color: '#bf3989' },
+  { id: 'radial_deviation_held_one_second', label: 'Up Gesture 1 s', direction: 'forward', holdMs: 1000, color: '#2ea043' },
+  { id: 'radial_deviation_held_two_seconds', label: 'Up Gesture 2 s', direction: 'forward', holdMs: 2000, color: '#1b7a8c' },
+  { id: 'ulnar_deviation_held_one_second', label: 'Down Gesture 1 s', direction: 'back', holdMs: 1000, color: '#8957e5' },
+  { id: 'ulnar_deviation_held_two_seconds', label: 'Down Gesture 2 s', direction: 'back', holdMs: 2000, color: '#bf3989' },
 ];
 
 /** A movement's rhythm through a block. Each repetition rests, rises, holds
@@ -44,7 +44,7 @@ export const NEGATIVE_KINDS: readonly NegativeKind[] = [
 
 /** What a direction's lane is called under the line, when each direction has one lane. */
 export function laneLabel(direction: 'forward' | 'back'): string {
-  return direction === 'forward' ? 'Forward gesture' : 'Back gesture';
+  return direction === 'forward' ? 'Up Gesture' : 'Down Gesture';
 }
 
 /** The colour a direction's lane and blocks are drawn in. */

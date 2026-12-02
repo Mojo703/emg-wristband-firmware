@@ -27,10 +27,10 @@
 {#if shown}
   <aside>
     <div>
-      <button onclick={() => band.tip(TIP_FORWARD)}>Forward</button>
-      <button onclick={() => band.tip(TIP_BACK)}>Back</button>
-      <button onclick={() => band.tipTwice(TIP_FORWARD)}>Forward x2</button>
-      <button onclick={() => band.tipTwice(TIP_BACK)}>Back x2</button>
+      <button onclick={() => band.tip(TIP_FORWARD)}>Up</button>
+      <button onclick={() => band.tip(TIP_BACK)}>Down</button>
+      <button onclick={() => band.tipTwice(TIP_FORWARD)}>Up x2</button>
+      <button onclick={() => band.tipTwice(TIP_BACK)}>Down x2</button>
       <button onclick={() => band.holdBack(TIP_FORWARD)}>Held back</button>
     </div>
     <div>

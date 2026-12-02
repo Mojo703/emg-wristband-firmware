@@ -8,9 +8,9 @@ const single = gestureSteps({ gesture: FORWARD, double: false });
 
 test('a single is five separate actions and a double repeats them', () => {
   assert.deepEqual(single.map((step) => step.kind), ['move', 'out', 'wait', 'in', 'neutral']);
-  assert.equal(single[0]!.label, 'Move the pole tip forward');
+  assert.equal(single[0]!.label, 'Tilt hand up');
   assert.equal(gestureSteps({ gesture: 3, double: true }).length, 10);
-  assert.equal(gestureSteps({ gesture: 3, double: true })[0]!.label, 'Move the pole tip back');
+  assert.equal(gestureSteps({ gesture: 3, double: true })[0]!.label, 'Tilt hand down');
 });
 
 test('each step starts on the frame the one before it ended on', () => {
