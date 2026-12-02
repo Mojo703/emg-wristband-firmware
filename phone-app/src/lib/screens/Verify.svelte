@@ -208,18 +208,6 @@
           <td>Total</td>
           <td>{total.right} of {total.right + total.wrong} right, {percent(total.fraction)}</td>
         </tr>
-        <tr>
-          <td>Nothing detected, tried again</td>
-          <td>{shown.attempts.reduce((sum, attempt) => sum + attempt.nothingDetected, 0)}</td>
-        </tr>
-        <tr>
-          <td>Held back by the motion check</td>
-          <td>{shown.attempts.reduce((sum, attempt) => sum + attempt.heldBack, 0)}</td>
-        </tr>
-        <tr>
-          <td>Commands between attempts</td>
-          <td>{shown.strays}</td>
-        </tr>
       </tbody>
     </table>
   {:else}
