@@ -26,13 +26,15 @@ const LEAD_OFF_MS = 2500;
 const WINDOW_MS = 250;
 /** `emg_runtime::CommandGrammar::WINDOW_US`. */
 const COMMAND_WINDOW_MS = 3000;
-/** What a fit can come to: each class's accuracy, or too few rows to fit at all. */
+/** What a fit can come to: each class's accuracy, or the failure the band reports instead. */
 export const FITS = {
   good: [98, 97, 99],
   weak: [98, 91, 97],
   refused: [98, 87, 93],
-  tooFewRows: null,
-} as const;
+  tooFewRows: 'tooFewRows',
+  fitFailed: 'fitFailed',
+  lostTrack: 'outOfOrder',
+} as const satisfies Record<string, readonly number[] | CalibrationStatus['failure']>;
 export type Fit = keyof typeof FITS;
 
 /** How many pads read as off the skin, and how many as merely noisy, in the next contact check. */
@@ -139,14 +141,20 @@ export class SimulatedBand extends Band {
         break;
       case 'fit':
         this.#endCue();
-        if (FITS[this.fit] === null) {
-          this.#failure = 'tooFewRows';
+        const outcome: readonly number[] | CalibrationStatus['failure'] = FITS[this.fit];
+        if (outcome === 'tooFewRows') {
+          this.#failure = outcome;
           this.#enter('collecting', 100);
           break;
         }
         this.#failure = 'none';
         this.#run('fitting', FIT_MS, () => {
-          this.#accuracyPercent = FITS[this.fit] ?? NOT_FITTED;
+          if (typeof outcome === 'string') {
+            this.#failure = outcome;
+            this.#enter('failed');
+            return;
+          }
+          this.#accuracyPercent = outcome;
           this.#enter('fitted');
         });
         break;

@@ -8,7 +8,7 @@ import { LAST_FRAME, TILTED_FRAME } from './steps.ts';
 const first = DEMO_SCHEDULE.cues[0]!;
 const second = DEMO_SCHEDULE.cues[1]!;
 
-test('the demo keeps both directions coming to its end, with a rest after every block', () => {
+test('the example shows each direction once, with a rest between, and ends at rest', () => {
   const directions = new Set(DEMO_SCHEDULE.cues.map((cue) => GESTURE_CLASSES[cue.classIndex]!.direction));
   assert.deepEqual([...directions].sort(), ['back', 'forward']);
   for (const [index, cue] of DEMO_SCHEDULE.cues.entries()) {
@@ -16,6 +16,7 @@ test('the demo keeps both directions coming to its end, with a rest after every 
     if (next !== undefined) assert.ok(next.startMs - cue.releaseMs >= 1500, `cue ${index}`);
   }
   assert.ok(DEMO_SCHEDULE.cues.at(-1)!.releaseMs <= DEMO_MS);
+  assert.equal(handPose(DEMO_SCHEDULE, DEMO_MS).frame, 0);
 });
 
 test('the hand is neutral until a block reaches the line, then tips and puts its fingers out', () => {

@@ -10,6 +10,8 @@
     VERIFY_COMMANDS,
     VERIFY_SEED,
     Verification,
+    clearRuns,
+    listedRuns,
     loadRuns,
     sameCommand,
     saveRun,
@@ -25,7 +27,7 @@
   const percent = (fraction: number | null): string => (fraction === null ? '--' : `${Math.round(fraction * 100)}%`);
 
   let wearer = $state('');
-  let runs = $state(loadRuns());
+  let runs = $state(listedRuns(loadRuns()));
   let shown = $state<VerifyRecord | null>(null);
   let verification: Verification | null = null;
   let record: VerifyRecord | null = null;
@@ -81,7 +83,7 @@
     if (changed || (verification.finished && !record.finished)) {
       record = { ...record, attempts: [...verification.attempts], strays: verification.strays, finished: verification.finished };
       saveRun(record);
-      runs = loadRuns();
+      runs = listedRuns(loadRuns());
     }
     if (verification.finished) {
       shown = record;
@@ -109,7 +111,7 @@
       strays: 0,
     };
     saveRun(record);
-    runs = loadRuns();
+    runs = listedRuns(loadRuns());
     unsubscribe = connection.band.subscribe((event) => {
       if (event.kind === 'gesture' && verification !== null) {
         verification.receive(event.event, performance.now());
@@ -137,6 +139,12 @@
     verification = null;
     record = null;
     version += 1;
+  }
+
+  function clearAll(): void {
+    if (!confirm('Clear all long practice results from this phone?')) return;
+    clearRuns();
+    runs = [];
   }
 
   function leave(): void {
@@ -234,6 +242,7 @@
           </li>
         {/each}
       </ul>
+      <button onclick={clearAll}>Clear all</button>
     {/if}
   {/if}
 </main>

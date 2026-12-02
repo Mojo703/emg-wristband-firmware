@@ -160,11 +160,14 @@
   function startCues(): void {
     const run = calibrationSchedule(CALIBRATION_SEED);
     const cursor = new EdgeCursor(cueEdges(run));
-    const startedAt = performance.now();
+    let tickedAt = performance.now();
+    let at = 0;
     schedule = run;
     positionMs = 0;
     timer = setInterval(() => {
-      const at = (performance.now() - startedAt) * connection.band.clockRate;
+      const now = performance.now();
+      at += (now - tickedAt) * connection.band.clockRate;
+      tickedAt = now;
       positionMs = at;
       for (const edge of cursor.due(at)) send(edge.command);
       if (cursor.done && at >= CALIBRATION_DURATION_MS) {
@@ -270,20 +273,16 @@
       <button onclick={cancel}>Cancel</button>
     </div>
   {:else if view === 'settling' || view === 'ready'}
-    <!-- The game plays in small while the band settles. Once it has, it waits here for the first cue. -->
+    <!-- The band settles first; the example plays only when asked. Once settled, it waits here for the first cue. -->
     <div class="stack instruction">
-      <p class:away={!settling}>Hold still and watch</p>
+      <p class:away={!settling}>Hold still</p>
       <p class:away={settling}>Ready</p>
     </div>
+    <progress max="100" value={settling ? (status?.progressPercent ?? 0) : 100}></progress>
+    <p class="muted" class:away={!settling}>Rest your arm, hand relaxed on the pole, until the bar fills.</p>
     <GameDemo />
-    <p>Follow the blocks, and keep your arm in a neutral pose when none are active.</p>
     <div class="row">
-      <button
-        class="oval-button fills start"
-        style:--filled={`${phase === 'settling' ? (status?.progressPercent ?? 0) : 0}%`}
-        disabled={settling}
-        onclick={startCues}>Start</button
-      >
+      <button class="oval-button start" disabled={settling} onclick={startCues}>Start</button>
       <button onclick={cancel}>Cancel</button>
     </div>
   {:else if view === 'fitting'}

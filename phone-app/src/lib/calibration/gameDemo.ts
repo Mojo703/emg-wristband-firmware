@@ -1,33 +1,23 @@
-// The calibration game in small, for the wait before it: gesture blocks that
-// keep coming, and the hand's pose as it follows them.
+// The calibration game in small, for the wait before it: one block each way,
+// and the hand's pose as it follows them.
 
 import { GESTURE_CLASSES, type Cue, type Schedule } from '../collect/schedule.ts';
 import { LAST_FRAME, MOVE_MS, SNAP_MS, TILTED_FRAME } from './steps.ts';
 
-/** One round: each direction at each hold length, with a rest between. */
-const ROUND: readonly { readonly classId: string; readonly startMs: number }[] = [
+/** An up block held one second, then a down block held two. */
+const BLOCKS: readonly { readonly classId: string; readonly startMs: number }[] = [
   { classId: 'radial_deviation_held_one_second', startMs: 2_000 },
   { classId: 'ulnar_deviation_held_two_seconds', startMs: 5_500 },
-  { classId: 'radial_deviation_held_two_seconds', startMs: 10_500 },
-  { classId: 'ulnar_deviation_held_one_second', startMs: 15_000 },
 ];
-const ROUND_MS = 18_000;
-/** Far longer than anyone waits on the screen. The demo starts again after it. */
-export const DEMO_MS = 30 * ROUND_MS;
 
-function demoCues(): Cue[] {
-  const cues: Cue[] = [];
-  for (let roundStartMs = 0; roundStartMs < DEMO_MS; roundStartMs += ROUND_MS) {
-    for (const each of ROUND) {
-      const classIndex = GESTURE_CLASSES.findIndex((gesture) => gesture.id === each.classId);
-      const startMs = roundStartMs + each.startMs;
-      cues.push({ index: cues.length, classIndex, startMs, releaseMs: startMs + GESTURE_CLASSES[classIndex]!.holdMs });
-    }
-  }
-  return cues;
-}
+const demoCues: Cue[] = BLOCKS.map((each, index) => {
+  const classIndex = GESTURE_CLASSES.findIndex((gesture) => gesture.id === each.classId);
+  return { index, classIndex, startMs: each.startMs, releaseMs: each.startMs + GESTURE_CLASSES[classIndex]!.holdMs };
+});
 
-export const DEMO_SCHEDULE: Schedule = { cues: demoCues(), negatives: [] };
+export const DEMO_SCHEDULE: Schedule = { cues: demoCues, negatives: [] };
+/** The example plays this long, ending with the hand back in neutral. */
+export const DEMO_MS = demoCues.at(-1)!.releaseMs + 1_200;
 
 export interface HandPose {
   readonly direction: 'forward' | 'back';

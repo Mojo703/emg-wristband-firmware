@@ -8,6 +8,8 @@ import {
   OUTCOME_SHOWN_MS,
   VERIFY_COMMANDS,
   Verification,
+  clearRuns,
+  listedRuns,
   loadRuns,
   sameCommand,
   saveRun,
@@ -132,4 +134,26 @@ test('saved runs replace their earlier copy', () => {
   saveRun({ ...record, id: 'b' }, storage);
   saveRun({ ...record, finished: true }, storage);
   assert.deepEqual(loadRuns(storage).map((run) => [run.id, run.finished]), [['a', true], ['b', false]]);
+});
+
+test('clearing removes every saved run', () => {
+  const store = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => void store.set(key, value),
+    removeItem: (key: string) => void store.delete(key),
+  };
+  const record: VerifyRecord = { id: 'a', wearer: 'Z', startedAt: '', sensitivity: 0, seed: 1, finished: true, attempts: [], strays: 0 };
+  saveRun(record, storage);
+  saveRun({ ...record, id: 'b' }, storage);
+  clearRuns(storage);
+  assert.deepEqual(loadRuns(storage), []);
+});
+
+test('the list leaves out runs from before its first day', () => {
+  const record: VerifyRecord = { id: 'a', wearer: 'Z', startedAt: '', sensitivity: 0, seed: 1, finished: true, attempts: [], strays: 0 };
+  const from = new Date(2026, 11, 3);
+  const before = { ...record, id: 'before', startedAt: new Date(2026, 11, 2, 23, 59).toISOString() };
+  const after = { ...record, id: 'after', startedAt: new Date(2026, 11, 3, 0, 1).toISOString() };
+  assert.deepEqual(listedRuns([before, after], from).map((run) => run.id), ['after']);
 });

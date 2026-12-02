@@ -14,9 +14,12 @@
     back,
     onCalibrate,
     singlesGuided = false,
+    justCalibrated = false,
   }: {
     back: () => void;
     onCalibrate: () => void;
+    /** Arrived here straight from saving a calibration. */
+    justCalibrated?: boolean;
     /** The wearer has just been through the steps guide before calibrating. */
     singlesGuided?: boolean;
   } = $props();
@@ -36,7 +39,7 @@
   }
 </script>
 
-{#if length === 'long' && !checkingSound}
+{#if length === 'long' && !checkingSound && connection.connected}
   <Verify back={() => (length = null)} />
 {:else}
   <main class="shell">
@@ -45,6 +48,9 @@
     {#if !connection.connected}
       <p class="muted">Connect the band from the menu first.</p>
     {:else if length === null}
+      {#if justCalibrated}
+        <p>Calibration saved.</p>
+      {/if}
       <nav class="menu-buttons">
         <button class="oval-button" onclick={() => choose('short')}>Short Practice</button>
         <button class="oval-button" onclick={() => choose('long')}>Long Practice (40x)</button>

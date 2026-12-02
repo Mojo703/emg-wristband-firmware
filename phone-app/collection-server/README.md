@@ -1,7 +1,7 @@
 # collection-server
 
-A Cloudflare Worker at `collect.underfloor.ca` serves songs to the phone's
-`#collect` page and stores the sessions it records. Both live in an R2 bucket
+A Cloudflare Worker at `collect.underfloor.ca` serves songs to the phone app's
+collection code (`phone-app/src/lib/collect/`, which no screen opens) and stores the sessions it records. Both live in an R2 bucket
 named `emg-collection`, and every request needs the bearer token. Set it up
 once from this directory:
 

@@ -1,4 +1,4 @@
-// The calibration run's cues: the collection page's schedule on a silent
+// The calibration run's cues: the game's shared schedule on a silent
 // clock, and the start and end of every cue and negative block as the
 // commands the band labels its windows by.
 

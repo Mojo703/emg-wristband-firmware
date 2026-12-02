@@ -192,19 +192,18 @@
     </div>
   </div>
 
+  <label>
+    Volume steps per gesture
+    <select class="steps" bind:value={volumeSteps}>
+      {#each Array.from({ length: MAX_VOLUME_STEPS }, (_, index) => index + 1) as steps (steps)}
+        <option value={steps}>{steps}</option>
+      {/each}
+    </select>
+  </label>
+
   <div class="row" style="justify-content: space-between">
-    <label>
-      Volume steps
-      <select class="steps" bind:value={volumeSteps}>
-        {#each Array.from({ length: MAX_VOLUME_STEPS }, (_, index) => index + 1) as steps (steps)}
-          <option value={steps}>{steps}</option>
-        {/each}
-      </select>
-    </label>
-    <span class="row">
-      <button onclick={clearAll}>Clear</button>
-      <button class="primary" onclick={save} disabled={!connection.connected || connection.busy !== null}>Save</button>
-    </span>
+    <button onclick={clearAll}>Clear</button>
+    <button class="primary" onclick={save} disabled={!connection.connected || connection.busy !== null}>Save</button>
   </div>
 
   {#if connection.log.length > 0}

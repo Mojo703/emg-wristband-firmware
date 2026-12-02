@@ -28,6 +28,18 @@
     color: laneColor(direction),
   }));
   const laneList = $derived<readonly Lane[]>(lanesByDirection ? DIRECTION_LANES : GESTURE_CLASSES);
+  /** How many blocks came before each cue in its own lane. */
+  const placeInLane = $derived.by(() => {
+    const seen = new Map<number, number>();
+    return new Map(
+      schedule.cues.map((cue) => {
+        const lane = laneOf(cue.classIndex);
+        const before = seen.get(lane) ?? 0;
+        seen.set(lane, before + 1);
+        return [cue.index, before];
+      }),
+    );
+  });
   const laneOf = (classIndex: number): number =>
     lanesByDirection ? (GESTURE_CLASSES[classIndex]!.direction === 'forward' ? 0 : 1) : classIndex;
   let canvas: HTMLCanvasElement;
@@ -75,8 +87,8 @@
     return `rgba(${red}, ${green}, ${blue}, ${alpha})`;
   }
 
-  /** The block's movement as a line scrolling under a dot: the dot rises as
-   * the wearer makes the movement and settles as they let go. The line fades
+  /** The block's movement as a line scrolling under a dot: the dot leaves its
+   * rest as the wearer makes the movement and returns as they let go. The line fades
    * in at the right and out at the left, and is fainter once it has passed the dot. */
   function drawPace(
     context: CanvasRenderingContext2D,
@@ -128,10 +140,10 @@
   } as const;
   /** How long the arrow on a gesture block takes to swipe, hold and fade. */
   const SWIPE_MS = 2000;
-  /** The arrow on a block is a reminder: faint, and fainter the longer the game has run. */
+  /** The arrow on a block is a reminder: faint on a lane's first blocks, and fainter still after them. */
   const SWIPE_STRENGTH = 0.5;
-  const SWIPE_FAINTEST = 0.15;
-  const SWIPE_FADES_OVER_MS = 90_000;
+  const SWIPE_FAINTEST = 0.1;
+  const SWIPE_FULL_BLOCKS = 2;
 
   /** `direction`'s swipe, `size` across and centred on the point, drawn as far
    * along its curve as `drawn` with its head at the tip. */
@@ -216,7 +228,7 @@
         if (size >= 14) {
           const cycle = (at % SWIPE_MS) / SWIPE_MS;
           context.strokeStyle = '#ffffff';
-          const strength = compact ? SWIPE_STRENGTH : SWIPE_STRENGTH - (SWIPE_STRENGTH - SWIPE_FAINTEST) * smooth(at / SWIPE_FADES_OVER_MS);
+          const strength = (placeInLane.get(cue.index) ?? 0) < SWIPE_FULL_BLOCKS ? SWIPE_STRENGTH : SWIPE_FAINTEST;
           context.globalAlpha = strength * smooth((1 - cycle) / 0.3);
           drawSwipe(context, lane.direction, laneOf(cue.classIndex) * laneWidth + laneWidth / 2, (shownTop + bottom) / 2, size, 0.25 + 0.75 * smooth(cycle / 0.45), 2);
         }
@@ -305,6 +317,6 @@
     border-radius: 10px;
   }
   canvas.compact {
-    height: 112px;
+    height: 100px;
   }
 </style>

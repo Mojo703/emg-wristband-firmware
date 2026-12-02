@@ -372,7 +372,7 @@ pre.log {
 
 .gesture-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 12px;
   margin-top: 8px;
 }
@@ -516,10 +516,10 @@ pre.log {
 }
 
 /* The animation fills its box edge to edge, and the tray chip and the drag
-   ghost take the grid box's size: a quarter of the shell's width, less its
-   16px side padding and the grid's three 12px gaps. */
+   ghost take the grid box's size: a third of the shell's width, less its
+   16px side padding and the grid's two 12px gaps. */
 :root {
-  --gesture-box-size: calc((min(100vw, 420px) - 32px - 36px) / 4);
+  --gesture-box-size: calc((min(100vw, 420px) - 32px - 24px) / 3);
 }
 
 .gesture-box.filled:has(.gesture-animation),

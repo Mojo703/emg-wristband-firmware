@@ -15,7 +15,8 @@
   const hash = typeof location !== 'undefined' ? location.hash : '';
 
   let screen = $state<Screen>('splash');
-  /** Whether the calibration that led to practice took the wearer through the steps guide. */
+  /** Whether practice was reached by saving a calibration, and whether that calibration took the wearer through the steps guide. */
+  let fromCalibration = $state(false);
   let guided = $state(false);
 
   function go(next: Screen): void {
@@ -52,6 +53,7 @@
   <Menu
     onCalibration={() => go('calibration')}
     onPractice={() => {
+      fromCalibration = false;
       guided = false;
       go('practice');
     }}
@@ -61,12 +63,13 @@
   <Calibration
     back={backToMenu}
     onCalibrated={(wasGuided) => {
+      fromCalibration = true;
       guided = wasGuided;
       go('practice');
     }}
   />
 {:else if screen === 'practice'}
-  <Practice back={backToMenu} onCalibrate={() => go('calibration')} singlesGuided={guided} />
+  <Practice back={backToMenu} onCalibrate={() => go('calibration')} singlesGuided={guided} justCalibrated={fromCalibration} />
 {:else}
   <GestureConfig back={backToMenu} />
 {/if}

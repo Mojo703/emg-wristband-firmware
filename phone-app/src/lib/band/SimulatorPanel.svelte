@@ -6,7 +6,7 @@
 
   const { band }: { band: SimulatedBand } = $props();
 
-  const FIT_LABELS: Record<Fit, string> = { good: 'Good', weak: 'Weak', refused: 'Under 90', tooFewRows: 'Few rows' };
+  const FIT_LABELS: Record<Fit, string> = { good: 'Good', weak: 'Weak', refused: 'Under 90', tooFewRows: 'Few rows', fitFailed: 'Fit fails', lostTrack: 'Lost track' };
   const CONTACT_LABELS: Record<ContactState, string> = { clean: 'Clean', noisy: '3 off', bad: '5 off' };
 
   let shown = $state(true);
