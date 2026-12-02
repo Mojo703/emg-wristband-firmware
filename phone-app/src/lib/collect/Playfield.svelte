@@ -34,6 +34,16 @@
   const HIT_LINE = 0.78;
   const PACE_PAST_MS = 1500;
   const PACE_AHEAD_MS = 4500;
+  /** How long a negative block's instruction takes to come to full size once the block reaches the line, and to fade as it ends. */
+  const FADE_MS = 300;
+  /** How much of the pace line's width fades out at each end. */
+  const PACE_EDGE = 0.2;
+
+  /** 0 to 1 with a soft start and finish, from a fraction held to that range. */
+  function smooth(fraction: number): number {
+    const held = Math.min(1, Math.max(0, fraction));
+    return held * held * (3 - 2 * held);
+  }
 
   /** Break `text` into lines no wider than `maxWidth` in the context's font. */
   function wrap(context: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
@@ -52,9 +62,27 @@
     return lines;
   }
 
+  /** `color` at `alpha`, as a gradient stop. The canvas hands an opaque colour back as #rrggbb; any other is used as it is. */
+  function faded(context: CanvasRenderingContext2D, color: string, alpha: number): string {
+    context.fillStyle = color;
+    const hex = String(context.fillStyle);
+    if (!/^#[0-9a-f]{6}$/i.test(hex)) return color;
+    const [red, green, blue] = [1, 3, 5].map((start) => parseInt(hex.slice(start, start + 2), 16));
+    return `rgba(${red}, ${green}, ${blue}, ${alpha})`;
+  }
+
   /** The block's movement as a line scrolling under a dot: the dot rises as
-   * the wearer makes the movement and settles as they let go. */
-  function drawPace(context: CanvasRenderingContext2D, block: NegativeBlock, at: number, width: number, hitY: number): void {
+   * the wearer makes the movement and settles as they let go. The line fades
+   * in at the right and out at the left, and is fainter once it has passed the dot. */
+  function drawPace(
+    context: CanvasRenderingContext2D,
+    block: NegativeBlock,
+    at: number,
+    width: number,
+    hitY: number,
+    color: string,
+    strength: number,
+  ): void {
     const left = width * 0.08;
     const right = width * 0.92;
     const pixelsPerMs = (right - left) / (PACE_PAST_MS + PACE_AHEAD_MS);
@@ -62,18 +90,23 @@
     const rest = hitY * 0.9;
     const rise = hitY * 0.18;
     const yAt = (atMs: number) => rest - effortAt(block, atMs) * rise;
-    const trace = (from: number, to: number) => {
-      context.beginPath();
-      for (let x = from; x <= to; x += 2) context.lineTo(x, yAt(at + (x - nowX) / pixelsPerMs));
-      context.stroke();
-    };
+    const passed = PACE_PAST_MS / (PACE_PAST_MS + PACE_AHEAD_MS);
     context.save();
+    const fade = context.createLinearGradient(left, 0, right, 0);
+    fade.addColorStop(0, faded(context, color, 0));
+    fade.addColorStop(Math.min(PACE_EDGE, passed), faded(context, color, 0.3 * strength));
+    fade.addColorStop(passed, faded(context, color, 0.3 * strength));
+    fade.addColorStop(passed, faded(context, color, strength));
+    fade.addColorStop(1 - PACE_EDGE, faded(context, color, strength));
+    fade.addColorStop(1, faded(context, color, 0));
+    context.strokeStyle = fade;
     context.lineWidth = 3;
     context.lineJoin = 'round';
-    context.globalAlpha = 0.3;
-    trace(left, nowX);
-    context.globalAlpha = 1;
-    trace(nowX, right);
+    context.beginPath();
+    for (let x = left; x <= right; x += 2) context.lineTo(x, yAt(at + (x - nowX) / pixelsPerMs));
+    context.stroke();
+    context.fillStyle = color;
+    context.globalAlpha = strength;
     context.beginPath();
     context.arc(nowX, yAt(at), 9, 0, 2 * Math.PI);
     context.fill();
@@ -121,20 +154,8 @@
         const top = Math.max(0, yOf(block.endMs));
         const bottom = Math.min(hitY, yOf(block.startMs));
         if (bottom <= top) continue;
-        const kind = NEGATIVE_KINDS[block.kindIndex]!;
-        context.fillStyle = style.getPropertyValue(kind.colorProperty).trim() || line;
+        context.fillStyle = style.getPropertyValue(NEGATIVE_KINDS[block.kindIndex]!.colorProperty).trim() || line;
         context.fillRect(0, top, width, bottom - top);
-        if (block.startMs > at) {
-          context.fillStyle = text;
-          context.textAlign = 'center';
-          context.textBaseline = 'bottom';
-          const size = Math.round(width * 0.06);
-          context.font = `bold ${size}px system-ui`;
-          const lines = wrap(context, kind.instruction, width * 0.9);
-          lines.forEach((words, index) => {
-            context.fillText(words, width / 2, bottom - 10 - (lines.length - 1 - index) * size * 1.25);
-          });
-        }
       }
       for (const cue of schedule.cues) {
         if (cue.releaseMs < at - 300 || cue.startMs > at + LOOKAHEAD_MS) continue;
@@ -163,20 +184,31 @@
       context.fillText(gesture.label, centre, hitY + (height - hitY) * 0.75);
     });
 
-    const current = at === null ? undefined : schedule.negatives.find((block) => block.startMs <= at && at < block.endMs);
-    if (current !== undefined && at !== null) {
+    // A negative block's instruction rides in on the block's leading edge,
+    // stops where it will rest, and comes to full size when the block reaches
+    // the line. The countdown and the pace come in with it, and all three
+    // fade as the block ends.
+    const block = at === null ? undefined : schedule.negatives.find((each) => at < each.endMs && each.startMs <= at + LOOKAHEAD_MS);
+    if (block !== undefined && at !== null) {
+      const kind = NEGATIVE_KINDS[block.kindIndex]!;
+      const arrived = smooth((at - block.startMs) / FADE_MS);
+      const staying = smooth((block.endMs - at) / FADE_MS);
+      context.font = `bold ${Math.round(width * 0.075)}px system-ui`;
+      const lines = wrap(context, kind.instruction, width * 0.9);
+      const size = width * (0.06 + 0.015 * arrived);
+      const lastLineY = Math.min(yOf(block.startMs) - 10 - size / 2, hitY * 0.4);
       context.fillStyle = text;
-      const size = Math.round(width * 0.075);
       context.font = `bold ${size}px system-ui`;
-      const lines = wrap(context, NEGATIVE_KINDS[current.kindIndex]!.instruction, width * 0.9);
+      context.globalAlpha = (0.55 + 0.45 * arrived) * staying;
       lines.forEach((words, index) => {
-        context.fillText(words, width / 2, hitY * 0.4 - (lines.length - 1 - index) * size * 1.25);
+        context.fillText(words, width / 2, lastLineY - (lines.length - 1 - index) * size * 1.25);
       });
+      context.globalAlpha = arrived * staying;
       context.font = `${Math.round(width * 0.06)}px system-ui`;
-      context.fillText(`${Math.ceil((current.endMs - at) / 1000)} s`, width / 2, hitY * 0.55);
-      if (paced && NEGATIVE_KINDS[current.kindIndex]!.pace !== null) {
-        context.strokeStyle = text;
-        drawPace(context, current, at, width, hitY);
+      context.fillText(`${Math.ceil((block.endMs - at) / 1000)} s`, width / 2, hitY * 0.55);
+      context.globalAlpha = 1;
+      if (paced && kind.pace !== null && arrived > 0) {
+        drawPace(context, block, at, width, hitY, text, arrived * staying);
       }
     } else if (at === null) {
       context.fillStyle = muted;
