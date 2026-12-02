@@ -14,6 +14,8 @@ import {
   type CalibrationStatus,
 } from './protocol.ts';
 
+/** `opal-firmware`'s `DEVICE_NAME`, as the phone shows a real band. */
+const DEVICE_NAME = 'Opal Wristband';
 const TICK_MS = 100;
 /** How long the band's answer to a command takes to come back over the link. */
 const ANSWER_MS = 120;
@@ -71,7 +73,7 @@ export class SimulatedBand extends Band {
   #leadOffTimer: ReturnType<typeof setTimeout> | null = null;
 
   override get name(): string {
-    return 'simulated band';
+    return DEVICE_NAME;
   }
 
   override async connect(): Promise<void> {

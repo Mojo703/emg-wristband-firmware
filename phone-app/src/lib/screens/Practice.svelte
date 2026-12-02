@@ -53,7 +53,7 @@
       {/if}
       <nav class="menu-buttons">
         <button class="oval-button" onclick={() => choose('short')}>Short Practice</button>
-        <button class="oval-button" onclick={() => choose('long')}>Long Practice (40x)</button>
+        <button class="oval-button" onclick={() => choose('long')}>Long Practice</button>
       </nav>
     {:else if checkingSound}
       <SoundCheck onHeard={heard} />
