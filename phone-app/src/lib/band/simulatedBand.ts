@@ -1,7 +1,7 @@
-// A band with no radio behind it, for walking through the app's screens on a
-// laptop. The dev server swaps it in at `#simulated`; a production build
-// leaves it out. It follows the phases of `opal-firmware`'s calibration
-// session but fits nothing: the accuracies it reports are made up.
+// A band with no radio behind it, for walking through the app's screens and
+// taking screenshots without one. `#simulated` swaps it in. It follows the
+// phases of `opal-firmware`'s calibration session but fits nothing: whoever
+// drives it picks the fit, the contact and the gestures it reports.
 
 import { Band } from './link.ts';
 import {
@@ -19,15 +19,33 @@ const TICK_MS = 100;
 const ANSWER_MS = 120;
 /** `opal-firmware`'s `SETTLE_WINDOWS`, at four windows a second. */
 const SETTLE_MS = 30_000;
+/** How many times faster the settle and the game run when asked to hurry. */
+const FAST_RATE = 10;
 const FIT_MS = 3000;
 const LEAD_OFF_MS = 2500;
 const WINDOW_MS = 250;
 /** `emg_runtime::CommandGrammar::WINDOW_US`. */
 const COMMAND_WINDOW_MS = 3000;
-/** The first fit has a movement under 95%, so both result screens can be seen. */
-const FIRST_FIT_PERCENT = [98, 91, 97];
-const LATER_FIT_PERCENT = [98, 97, 99];
+/** What a fit can come to: each class's accuracy, or too few rows to fit at all. */
+export const FITS = {
+  good: [98, 97, 99],
+  weak: [98, 91, 97],
+  refused: [98, 87, 93],
+  tooFewRows: null,
+} as const;
+export type Fit = keyof typeof FITS;
+
+/** How many pads read as off the skin, and how many as merely noisy, in the next contact check. */
+export const CONTACTS = {
+  clean: { unusable: 0, noisy: 0 },
+  noisy: { unusable: 3, noisy: 3 },
+  bad: { unusable: 5, noisy: 2 },
+} as const;
+export type ContactState = keyof typeof CONTACTS;
+
 const NOT_FITTED = [null, null, null];
+/** Lead-off tones in microvolts: a good pad, an adequate one, and one off the skin. */
+const TONE = { clean: 6_800, noisy: 10_700, unusable: 11_400 };
 /** Arrow up tips the pole forward, arrow down tips it back. */
 const KEY_GESTURES: Record<string, number> = { ArrowUp: TIP_FORWARD, ArrowDown: TIP_BACK };
 
@@ -36,7 +54,13 @@ export class SimulatedBand extends Band {
   #progressPercent = 0;
   #rows = [0, 0, 0];
   #accuracyPercent: readonly (number | null)[] = NOT_FITTED;
-  #fits = 0;
+  #failure: CalibrationStatus['failure'] = 'none';
+  /** What the next fit comes to. */
+  fit: Fit = 'weak';
+  /** What the next contact check finds. */
+  contact: ContactState = 'clean';
+  /** Runs the settle and the game `FAST_RATE` times faster. */
+  fast = false;
   #cue: { calibrationClass: number; startedAt: number } | null = null;
   #phaseTimer: ReturnType<typeof setInterval> | null = null;
   #settings: BandSettings = { sensitivity: 1, bindings: [], volumeSteps: DEFAULT_VOLUME_STEPS };
@@ -68,16 +92,22 @@ export class SimulatedBand extends Band {
     return true;
   }
 
+  override get clockRate(): number {
+    return this.fast ? FAST_RATE : 1;
+  }
+
   override get takesLeadOffSnapshots(): boolean {
     return true;
   }
 
   override async requestLeadOffSnapshot(): Promise<void> {
     this.#leadOffTimer = setTimeout(() => {
+      const { unusable, noisy } = CONTACTS[this.contact];
       const channels = Array.from({ length: 16 }, (_, channel) => channel);
+      const tone = (channel: number) => (channel < unusable ? TONE.unusable : channel < unusable + noisy ? TONE.noisy : TONE.clean + 20 * channel);
       this.emit({
         kind: 'leadOff',
-        snapshot: { frames: 4000, amplitudeMicrovolts: channels.map((channel) => 6600 + 40 * channel), railedPercent: channels.map(() => 0) },
+        snapshot: { frames: 4000, amplitudeMicrovolts: channels.map(tone), railedPercent: channels.map(() => 0) },
       });
     }, LEAD_OFF_MS);
   }
@@ -96,8 +126,9 @@ export class SimulatedBand extends Band {
       case 'begin':
         this.#rows = [0, 0, 0];
         this.#accuracyPercent = NOT_FITTED;
+        this.#failure = 'none';
         this.#cue = null;
-        this.#run('settling', SETTLE_MS, () => this.#enter('collecting', 100));
+        this.#run('settling', SETTLE_MS / this.clockRate, () => this.#enter('collecting', 100));
         break;
       case 'cueStart':
         this.#endCue();
@@ -108,9 +139,14 @@ export class SimulatedBand extends Band {
         break;
       case 'fit':
         this.#endCue();
+        if (FITS[this.fit] === null) {
+          this.#failure = 'tooFewRows';
+          this.#enter('collecting', 100);
+          break;
+        }
+        this.#failure = 'none';
         this.#run('fitting', FIT_MS, () => {
-          this.#accuracyPercent = this.#fits === 0 ? FIRST_FIT_PERCENT : LATER_FIT_PERCENT;
-          this.#fits += 1;
+          this.#accuracyPercent = FITS[this.fit] ?? NOT_FITTED;
           this.#enter('fitted');
         });
         break;
@@ -129,7 +165,7 @@ export class SimulatedBand extends Band {
   /** A cue's rows: one per window it covered. */
   #endCue(): void {
     if (this.#cue === null) return;
-    const windows = Math.floor((performance.now() - this.#cue.startedAt) / WINDOW_MS);
+    const windows = Math.floor(((performance.now() - this.#cue.startedAt) * this.clockRate) / WINDOW_MS);
     this.#rows[this.#cue.calibrationClass] = (this.#rows[this.#cue.calibrationClass] ?? 0) + windows;
     this.#cue = null;
     this.#publish();
@@ -164,19 +200,23 @@ export class SimulatedBand extends Band {
     const status: CalibrationStatus = {
       phase: this.#phase,
       progressPercent: this.#progressPercent,
-      failure: 'none',
+      failure: this.#failure,
       rows: [...this.#rows],
       accuracyPercent: this.#accuracyPercent,
     };
     this.emit({ kind: 'calibration', status });
   }
 
-  /** One tip opens the command window. A second tip the same way inside it is
-   * a double; otherwise the single fires when the window closes. */
   #onKey = (event: KeyboardEvent): void => {
     const gesture = KEY_GESTURES[event.key];
     if (gesture === undefined || event.repeat || event.target instanceof HTMLSelectElement) return;
     event.preventDefault();
+    this.tip(gesture);
+  };
+
+  /** One tip opens the command window. A second tip the same way inside it is
+   * a double; otherwise the single fires when the window closes. */
+  tip(gesture: number): void {
     const latched = this.#latched;
     if (latched !== null && latched.gesture === gesture) {
       clearTimeout(latched.closes);
@@ -193,9 +233,20 @@ export class SimulatedBand extends Band {
         this.#gesture('command', gesture, false);
       }, COMMAND_WINDOW_MS),
     };
-  };
+  }
 
-  #gesture(kind: 'atom' | 'command', gesture: number, double: boolean): void {
+  /** Two tips the same way, close enough together to be a double. */
+  tipTwice(gesture: number): void {
+    this.tip(gesture);
+    setTimeout(() => this.tip(gesture), 600);
+  }
+
+  /** A tip the band saw and held back, as it does while the arm is moving. */
+  holdBack(gesture: number): void {
+    this.#gesture('heldBack', gesture, false);
+  }
+
+  #gesture(kind: 'atom' | 'command' | 'heldBack', gesture: number, double: boolean): void {
     this.#sequence += 1;
     this.emit({ kind: 'gesture', event: { sequence: this.#sequence, kind, gesture, double, usage: 0 } });
   }

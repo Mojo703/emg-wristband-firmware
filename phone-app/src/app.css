@@ -17,6 +17,8 @@
   --negative-arm-swing: #d2c7c7;
   --negative-grip-adjust: #c9c3b4;
   --drop-outline: #aab1bc;
+  /* The strip at the bottom of the screen that the hand holding the phone covers. Nothing to tap goes there. */
+  --palm: max(110px, 17vh);
   color-scheme: light dark;
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   font-size: 16px;
@@ -71,6 +73,7 @@ main.shell {
   max-width: 420px;
   min-height: 100vh;
   align-content: start;
+  padding-bottom: calc(16px + var(--palm));
 }
 
 h1 {
@@ -256,7 +259,8 @@ pre.log {
 .screen-header {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 4px;
+  margin-left: -10px;
 }
 
 /* Connection status pill */
@@ -356,11 +360,19 @@ pre.log {
   color: #ffffff;
 }
 
+/* A button that waits: `--filled` runs along its bottom edge, then it opens. */
+.oval-button.fills:disabled {
+  opacity: 1;
+  border-color: var(--navy-tint);
+  background: linear-gradient(var(--navy), var(--navy)) bottom left / var(--filled) 6px no-repeat var(--navy-tint);
+  color: var(--navy);
+}
+
 /* Gesture configuration */
 
 .gesture-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 12px;
   margin-top: 8px;
 }
@@ -504,10 +516,10 @@ pre.log {
 }
 
 /* The animation fills its box edge to edge, and the tray chip and the drag
-   ghost take the grid box's size: a third of the shell's width, less its
-   16px side padding and the grid's two 12px gaps. */
+   ghost take the grid box's size: a quarter of the shell's width, less its
+   16px side padding and the grid's three 12px gaps. */
 :root {
-  --gesture-box-size: calc((min(100vw, 420px) - 32px - 24px) / 3);
+  --gesture-box-size: calc((min(100vw, 420px) - 32px - 36px) / 4);
 }
 
 .gesture-box.filled:has(.gesture-animation),

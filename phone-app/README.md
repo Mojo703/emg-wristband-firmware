@@ -4,22 +4,21 @@ The phone side of the band, as a website, for a band running `opal-firmware`.
 It opens on a splash screen and a menu that shows whether the band is
 connected. From the menu:
 
-- **Calibration** guides the wearer through cues while the band fits its
-  model, then offers practice: each command a few times, then 30 s of ordinary
-  movement to count false commands. The band sends no HID keys while the
-  practice runs.
+- **Calibration** checks electrode contact, guides the wearer through cues
+  while the band fits its model, and saves the fit unless a movement scores
+  under 90%. Saving opens Practice.
 - **Gesture Configuration** assigns commands to media keys by dragging chips
   onto key boxes. A command is one gesture or the same gesture twice. Save
   writes the whole mapping to the band's settings characteristic, and the
   boxes show what the band echoes back. The tray offers only the gestures the
   band recognizes (`calibration-flow::ACTIVE_CALIBRATION_GESTURES`).
-- **Collect Data** streams raw EMG, checks electrode contact, and records
-  song-guided sessions for upload.
+- **Practice** offers a short practice (each command a few times, then 30 s of
+  ordinary movement to count false commands) and a long one (40 commands,
+  scored and kept on the phone). The band sends no HID keys while either runs.
 
 All three share one connection to the band (`src/lib/band/connection.svelte.ts`).
 The link bench lives at `#bench`. It drives the `ble-gatt-bench` example in
-`ble-media` and reports what the phone's radio stack grants. `#collect` opens
-data collection directly.
+`ble-media` and reports what the phone's radio stack grants.
 
 ## Run
 
@@ -30,6 +29,13 @@ pnpm run check    # svelte-check
 pnpm run test     # node --test over src/**/*.test.ts
 pnpm run build    # dist/, static
 ```
+
+To walk through the app without a band, open it at `#simulated`. A simulated
+band stands in for the real one, and a panel along the bottom of the screen
+fakes what a band would send: tips, doubles, a held-back tip, the next fit's
+outcome, the next contact check, and a dropped link. "Fast" runs the settle and
+the calibration game ten times faster. `#simulated-bare` is the same band
+without the panel, for screenshots; the arrow keys still tip it.
 
 A phone needs HTTPS, so the phone path is the built `dist/` on a static host.
 Cloudflare Pages: `pnpm run build`, then either upload `dist/` in the Pages

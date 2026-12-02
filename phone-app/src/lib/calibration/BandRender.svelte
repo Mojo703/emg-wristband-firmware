@@ -35,6 +35,7 @@
   svg {
     width: 100%;
     height: auto;
+    max-height: 190px;
     display: block;
   }
 </style>

@@ -4,10 +4,9 @@
 
   const {
     onCalibration,
+    onPractice,
     onGestureConfig,
-    onVerify,
-    onCollect,
-  }: { onCalibration: () => void; onGestureConfig: () => void; onVerify: () => void; onCollect: () => void } = $props();
+  }: { onCalibration: () => void; onPractice: () => void; onGestureConfig: () => void } = $props();
 
   // The band's battery service. Hidden until connected; empty until it reports.
   const batteryPercent = $derived(connection.batteryPercent);
@@ -62,14 +61,19 @@
   <nav class="menu-buttons">
     <button class="oval-button" disabled={!connection.connected} onclick={onCalibration}>Calibration</button>
     <button class="oval-button" disabled={!connection.connected} onclick={onGestureConfig}>Gesture Configuration</button>
-    <button class="oval-button" disabled={!connection.connected} onclick={onVerify}>Verify</button>
-    <button class="oval-button" disabled={!connection.connected} onclick={onCollect}>Collect Data</button>
+    <button class="practice" disabled={!connection.connected} onclick={onPractice}>Practice</button>
   </nav>
 </main>
 
 <style>
   p.status-pill {
     margin: 0;
+  }
+  /* Set apart from the two setup screens, and quieter than them. */
+  .practice {
+    min-height: 56px;
+    margin-top: 24px;
+    border-radius: 999px;
   }
   .elsewhere {
     margin: 0;

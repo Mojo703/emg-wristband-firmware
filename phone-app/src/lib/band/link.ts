@@ -211,6 +211,11 @@ export class Band {
     return this.#calibrationCommand !== null;
   }
 
+  /** How fast the calibration game's clock runs against the wall clock. A real band keeps real time. */
+  get clockRate(): number {
+    return 1;
+  }
+
   async sendCalibration(command: CalibrationCommand): Promise<void> {
     const characteristic = this.#calibrationCommand;
     if (characteristic === null) throw new Error('this band firmware does not calibrate');

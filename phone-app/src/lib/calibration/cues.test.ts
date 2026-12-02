@@ -57,7 +57,7 @@ test('the instruction follows the schedule', () => {
   const block = schedule.negatives[0]!;
   assert.equal(instructionAt(schedule, block.startMs + 1), NEGATIVE_KINDS[block.kindIndex]!.instruction);
   const cue = schedule.cues[0]!;
-  assert.match(instructionAt(schedule, cue.startMs), /^Tip (forward|back), fingers out$/);
+  assert.match(instructionAt(schedule, cue.startMs), /^Tilt hand (up|down), fingers out$/);
 });
 
 test('no cue starts until the rest after a negative block is over', () => {

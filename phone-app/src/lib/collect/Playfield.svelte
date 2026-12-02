@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { GESTURE_CLASSES, NEGATIVE_KINDS, effortAt, laneArrow, laneColor, laneLabel, type NegativeBlock, type Schedule } from './schedule.ts';
+  import { GESTURE_CLASSES, NEGATIVE_KINDS, effortAt, laneColor, laneLabel, type NegativeBlock, type Schedule } from './schedule.ts';
 
   interface Props {
     schedule: Schedule;
@@ -10,6 +10,8 @@
     lanesByDirection?: boolean;
     /** Draw the rhythm of a negative block that has one, for the wearer to follow. */
     paced?: boolean;
+    /** A small playfield, as a picture of the game and not the game. */
+    compact?: boolean;
   }
 
   interface Lane {
@@ -18,7 +20,7 @@
     readonly color: string;
   }
 
-  let { schedule, position, onFrame, lanesByDirection = false, paced = false }: Props = $props();
+  let { schedule, position, onFrame, lanesByDirection = false, paced = false, compact = false }: Props = $props();
 
   const DIRECTION_LANES: readonly Lane[] = (['forward', 'back'] as const).map((direction) => ({
     direction,
@@ -31,7 +33,9 @@
   let canvas: HTMLCanvasElement;
 
   const LOOKAHEAD_MS = 3000;
+  /** How far down the playfield the line sits. The small one leaves more room under it for its labels. */
   const HIT_LINE = 0.78;
+  const COMPACT_HIT_LINE = 0.7;
   const PACE_PAST_MS = 1500;
   const PACE_AHEAD_MS = 4500;
   /** How long a negative block's instruction takes to come to full size once the block reaches the line, and to fade as it ends. */
@@ -87,9 +91,10 @@
     const right = width * 0.92;
     const pixelsPerMs = (right - left) / (PACE_PAST_MS + PACE_AHEAD_MS);
     const nowX = left + PACE_PAST_MS * pixelsPerMs;
-    const rest = hitY * 0.9;
-    const rise = hitY * 0.18;
-    const yAt = (atMs: number) => rest - effortAt(block, atMs) * rise;
+    const low = hitY * 0.9;
+    const span = hitY * 0.18;
+    const downward = NEGATIVE_KINDS[block.kindIndex]!.pace?.downward ?? false;
+    const yAt = (atMs: number) => (downward ? low - span + effortAt(block, atMs) * span : low - effortAt(block, atMs) * span);
     const passed = PACE_PAST_MS / (PACE_PAST_MS + PACE_AHEAD_MS);
     context.save();
     const fade = context.createLinearGradient(left, 0, right, 0);
@@ -113,17 +118,54 @@
     context.restore();
   }
 
-  const ARROWS = { forward: new Path2D(laneArrow('forward')), back: new Path2D(laneArrow('back')) };
+  /** A lane's arrow in a 24 by 24 box: a swipe from the first point to the
+   * last, bent toward the middle one. It is the path the fingertips take
+   * about the wrist, seen from the side with the hand pointing right: up and
+   * back for forward, down and back for back. */
+  const SWIPES = {
+    forward: [13, 21, 18, 13, 13, 6],
+    back: [13, 3, 18, 11, 13, 18],
+  } as const;
+  /** How long the arrow on a gesture block takes to swipe, hold and fade. */
+  const SWIPE_MS = 2000;
+  /** The arrow on a block is a reminder, so it stays faint. */
+  const SWIPE_STRENGTH = 0.5;
 
-  /** A lane's arrow, `size` across and centred on the point. */
-  function drawArrow(context: CanvasRenderingContext2D, direction: 'forward' | 'back', centreX: number, centreY: number, size: number): void {
+  /** `direction`'s swipe, `size` across and centred on the point, drawn as far
+   * along its curve as `drawn` with its head at the tip. */
+  function drawSwipe(
+    context: CanvasRenderingContext2D,
+    direction: 'forward' | 'back',
+    centreX: number,
+    centreY: number,
+    size: number,
+    drawn = 1,
+    weight = 2.5,
+  ): void {
+    const [fromX, fromY, towardX, towardY, toX, toY] = SWIPES[direction];
+    const part = (from: number, to: number) => from + (to - from) * drawn;
+    const bendX = part(fromX, towardX);
+    const bendY = part(fromY, towardY);
+    const tipX = part(bendX, part(towardX, toX));
+    const tipY = part(bendY, part(towardY, toY));
+    const heading = Math.atan2(tipY - bendY, tipX - bendX);
     context.save();
     context.translate(centreX - size / 2, centreY - size / 2);
     context.scale(size / 24, size / 24);
-    context.lineWidth = 2.5;
-    context.lineCap = 'round';
-    context.lineJoin = 'round';
-    context.stroke(ARROWS[direction]);
+    const aheadX = Math.cos(heading);
+    const aheadY = Math.sin(heading);
+    context.lineWidth = weight;
+    context.beginPath();
+    context.moveTo(fromX, fromY);
+    context.quadraticCurveTo(bendX, bendY, tipX, tipY);
+    context.stroke();
+    // A solid head carries on from where the line stops.
+    context.fillStyle = context.strokeStyle;
+    context.beginPath();
+    context.moveTo(tipX + 5 * aheadX, tipY + 5 * aheadY);
+    context.lineTo(tipX - 3.4 * aheadY, tipY + 3.4 * aheadX);
+    context.lineTo(tipX + 3.4 * aheadY, tipY - 3.4 * aheadX);
+    context.fill();
     context.restore();
   }
 
@@ -135,7 +177,7 @@
     context.clearRect(0, 0, width, height);
     const lanes = laneList.length;
     const laneWidth = width / lanes;
-    const hitY = height * HIT_LINE;
+    const hitY = height * (compact ? COMPACT_HIT_LINE : HIT_LINE);
     const pixelsPerMs = hitY / LOOKAHEAD_MS;
     const yOf = (ms: number) => hitY - (ms - (at ?? 0)) * pixelsPerMs;
 
@@ -166,6 +208,15 @@
         context.fillStyle = lane.color;
         context.globalAlpha = active ? 1 : 0.8;
         context.fillRect(laneOf(cue.classIndex) * laneWidth + 6, top, laneWidth - 12, Math.max(0, bottom - top));
+        // The block's arrow swipes the way to move, holds, fades, and swipes again.
+        const shownTop = Math.max(0, top);
+        const size = Math.min((bottom - shownTop) * 0.7, laneWidth * 0.28, 44);
+        if (size >= 14) {
+          const cycle = (at % SWIPE_MS) / SWIPE_MS;
+          context.strokeStyle = '#ffffff';
+          context.globalAlpha = SWIPE_STRENGTH * smooth((1 - cycle) / 0.3);
+          drawSwipe(context, lane.direction, laneOf(cue.classIndex) * laneWidth + laneWidth / 2, (shownTop + bottom) / 2, size, 0.25 + 0.75 * smooth(cycle / 0.45), 2);
+        }
         context.globalAlpha = 1;
       }
     }
@@ -175,13 +226,14 @@
 
     context.textAlign = 'center';
     context.textBaseline = 'middle';
+    const under = height - hitY;
     laneList.forEach((gesture, lane) => {
       const centre = lane * laneWidth + laneWidth / 2;
       context.strokeStyle = gesture.color;
-      drawArrow(context, gesture.direction, centre, hitY + (height - hitY) * 0.35, Math.min(laneWidth * 0.3, 40));
+      drawSwipe(context, gesture.direction, centre, hitY + under * 0.35, Math.min(laneWidth * 0.3, 40, under * 0.5));
       context.fillStyle = text;
-      context.font = `${Math.round(Math.min(laneWidth * 0.13, 16))}px system-ui`;
-      context.fillText(gesture.label, centre, hitY + (height - hitY) * 0.75);
+      context.font = `${Math.round(Math.min(laneWidth * 0.13, 16, under * 0.34))}px system-ui`;
+      context.fillText(gesture.label, centre, hitY + under * 0.75);
     });
 
     // A negative block's instruction rides in on the block's leading edge,
@@ -238,15 +290,18 @@
   });
 </script>
 
-<canvas bind:this={canvas}></canvas>
+<canvas bind:this={canvas} class:compact></canvas>
 
 <style>
   canvas {
     display: block;
     width: 100%;
-    height: 70vh;
+    height: var(--playfield-height, 70vh);
     background: var(--surface);
     border: 1px solid var(--line);
     border-radius: 10px;
+  }
+  canvas.compact {
+    height: 112px;
   }
 </style>

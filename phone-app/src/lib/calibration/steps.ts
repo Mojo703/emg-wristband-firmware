@@ -22,12 +22,12 @@ export interface Step {
 /** The rendered frames: 0 to `TILTED_FRAME` move the pole tip with the hand
  * closed, the rest snap the fingers out. */
 export const LAST_FRAME = 12;
-const TILTED_FRAME = 9;
+export const TILTED_FRAME = 9;
 
 const SINGLE_WAIT_MS = 2000;
 const DOUBLE_WAIT_MS = 1000;
-const MOVE_MS = 500;
-const SNAP_MS = 140;
+export const MOVE_MS = 500;
+export const SNAP_MS = 140;
 const PAUSE_MS = 450;
 /** The demo rests on the starting pose this long before it plays. */
 export const LEAD_MS = 900;

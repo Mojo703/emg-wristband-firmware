@@ -11,11 +11,14 @@ function note(log: string[], message: string): string[] {
   return [...log.slice(-199), `${stamp} ${message}`];
 }
 
-/** The dev server offers a band that needs no radio at `#simulated`. */
-const simulated = import.meta.env.DEV && typeof location !== 'undefined' && location.hash === '#simulated';
+/** `#simulated` swaps in a band that needs no radio, with a panel to drive it. `#simulated-bare` leaves the panel out, for screenshots. */
+const hash = typeof location !== 'undefined' ? location.hash : '';
+const simulated = hash === '#simulated' || hash === '#simulated-bare';
 
 class Connection {
-  readonly band: Band = simulated ? new SimulatedBand() : new Band();
+  readonly simulator: SimulatedBand | null = simulated ? new SimulatedBand() : null;
+  readonly showsSimulatorPanel = hash === '#simulated';
+  readonly band: Band = this.simulator ?? new Band();
   available = $state(true);
   connected = $state(false);
   deviceName = $state('');

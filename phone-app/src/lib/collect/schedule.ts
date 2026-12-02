@@ -21,6 +21,8 @@ export interface Pace {
   readonly riseShare: number;
   readonly holdShare: number;
   readonly fallShare: number;
+  /** Drawn dipping below its rest, for a movement that presses down. */
+  readonly downward: boolean;
 }
 
 export interface NegativeKind {
@@ -34,20 +36,15 @@ export interface NegativeKind {
 
 export const NEGATIVE_KINDS: readonly NegativeKind[] = [
   { label: 'static', instruction: 'Relax, hold pole comfortably.', pace: null, colorProperty: '--negative-static' },
-  { label: 'grip', instruction: 'Squeeze about 5 times.', pace: { repetitions: 5, riseShare: 0.2, holdShare: 0.45, fallShare: 0.2 }, colorProperty: '--negative-grip' },
-  { label: 'pole_plant', instruction: 'Pole plant about 5 times.', pace: { repetitions: 5, riseShare: 0.1, holdShare: 0, fallShare: 0.5 }, colorProperty: '--negative-pole-plant' },
-  { label: 'arm_swing', instruction: 'Swing your arm about 15 times.', pace: { repetitions: 15, riseShare: 0.5, holdShare: 0, fallShare: 0.5 }, colorProperty: '--negative-arm-swing' },
+  { label: 'grip', instruction: 'Squeeze about 5 times.', pace: { repetitions: 5, riseShare: 0.2, holdShare: 0.45, fallShare: 0.2, downward: false }, colorProperty: '--negative-grip' },
+  { label: 'pole_plant', instruction: 'Pole plant about 5 times.', pace: { repetitions: 5, riseShare: 0.1, holdShare: 0, fallShare: 0.5, downward: true }, colorProperty: '--negative-pole-plant' },
+  { label: 'arm_swing', instruction: 'Swing your arm about 15 times.', pace: { repetitions: 15, riseShare: 0.5, holdShare: 0, fallShare: 0.5, downward: false }, colorProperty: '--negative-arm-swing' },
   { label: 'grip_adjust', instruction: 'Adjust your grip about 10 times.', pace: null, colorProperty: '--negative-grip-adjust' },
 ];
 
 /** What a direction's lane is called under the line, when each direction has one lane. */
 export function laneLabel(direction: 'forward' | 'back'): string {
   return direction === 'forward' ? 'Forward gesture' : 'Back gesture';
-}
-
-/** A direction's arrow under the line, as an SVG path in a 24 by 24 box. */
-export function laneArrow(direction: 'forward' | 'back'): string {
-  return direction === 'forward' ? 'M12 20V4M5.5 10.5 12 4l6.5 6.5' : 'M12 4v16M5.5 13.5 12 20l6.5-6.5';
 }
 
 /** The colour a direction's lane and blocks are drawn in. */

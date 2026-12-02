@@ -14,7 +14,7 @@
     command: PracticeCommand;
     /** What the last step's button says. */
     doneLabel: string;
-    /** Shown under the last step's hint. */
+    /** Shown after the last step's hint. */
     note?: string;
     onDone: () => void;
     /** Called on every button press, before it takes effect. */
@@ -56,17 +56,17 @@
   <GestureDemo gesture={command.gesture} {steps} only={index} delayMs={step.kind === 'wait' ? REACTION_MS : 0} />
   <div class="stack">
     {#each steps as each, at (at)}
-      <p class:away={at !== index}>{each.hint}</p>
+      <p class:away={at !== index}>
+        {each.hint}
+        {#if at === steps.length - 1 && note !== ''}<span class="muted">{note}</span>{/if}
+      </p>
     {/each}
   </div>
-  {#if note !== ''}
-    <p class="muted" class:away={!last}>{note}</p>
-  {/if}
   <div class="pager">
     <button class="back" aria-label="Previous step" disabled={index === 0} onclick={() => show(index - 1)}>
       <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M15.5 5l-7 7 7 7" /></svg>
     </button>
-    <button class="oval-button next" style:--filled={`${waited * 100}%`} disabled={waited < 1} onclick={() => show(index + 1)}>
+    <button class="oval-button fills next" style:--filled={`${waited * 100}%`} disabled={waited < 1} onclick={() => show(index + 1)}>
       {last ? doneLabel : 'Next'}
     </button>
   </div>
@@ -79,14 +79,19 @@
     gap: 10px;
     text-align: center;
   }
+  /* Narrower than the card, so the hint under it clears the buttons. */
+  .guide :global(.picture) {
+    width: 86%;
+    align-self: center;
+  }
   p {
     margin: 0;
     text-wrap: balance;
   }
-  /* Previous and Next sit at the bottom of the screen, under the thumb. */
+  /* Previous and Next sit low on the screen, under the thumb and clear of the palm. */
   .pager {
     position: fixed;
-    inset: auto 0 max(16px, env(safe-area-inset-bottom));
+    inset: auto 0 calc(var(--palm) + 8px);
     display: flex;
     gap: 8px;
     width: min(100% - 32px, 388px);
@@ -103,13 +108,6 @@
   }
   .next {
     flex: 1;
-  }
-  /* The wait runs along the bottom edge, then the button opens. */
-  .next:disabled {
-    opacity: 1;
-    border-color: var(--navy-tint);
-    background: linear-gradient(var(--navy), var(--navy)) bottom left / var(--filled) 6px no-repeat var(--navy-tint);
-    color: var(--navy);
   }
   svg {
     fill: none;

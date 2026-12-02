@@ -28,15 +28,12 @@
       <path d="M41 19 v8 h-8" fill="none" stroke="var(--navy)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
     {/if}
   </svg>
-  <span class="muted">{checking ? 'Checking contact…' : 'Tap to check again'}</span>
 </button>
 
 <style>
   .radial {
-    display: inline-flex;
-    align-items: center;
-    gap: 12px;
-    justify-self: center;
+    flex: none;
+    display: grid;
     border: none;
     background: none;
     padding: 0;

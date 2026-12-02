@@ -17,17 +17,22 @@
     instructionAt,
   } from '../calibration/cues.ts';
   import ContactCheck from '../calibration/ContactCheck.svelte';
+  import GameDemo from '../calibration/GameDemo.svelte';
   import { contactFromSnapshot, type Contact } from '../calibration/contact.ts';
-  import PracticeRun from '../calibration/PracticeRun.svelte';
-  import SoundCheck from '../calibration/SoundCheck.svelte';
   import StepsGuide from '../calibration/StepsGuide.svelte';
+  import ScreenHeader from './ScreenHeader.svelte';
   import Playfield from '../collect/Playfield.svelte';
-  import { laneArrow, laneColor, laneLabel, type Schedule } from '../collect/schedule.ts';
+  import type { Schedule } from '../collect/schedule.ts';
   import { ScreenAwake } from '../collect/screenAwake.ts';
-  import poleTipForwardAnimation from '../../assets/gestures/pole-tip-forward.gif';
-  import poleTipBackAnimation from '../../assets/gestures/pole-tip-back.gif';
 
-  const { back }: { back: () => void } = $props();
+  const {
+    back,
+    onCalibrated,
+  }: {
+    back: () => void;
+    /** A calibration made on this visit is saved. `guided`: the wearer went through the steps guide for it. */
+    onCalibrated: (guided: boolean) => void;
+  } = $props();
 
   const TICK_MILLIS = 50;
   /** The band runs the excitation for 2 s and pauses the stream around it. */
@@ -36,6 +41,8 @@
   const ANSWER_LIMIT_MILLIS = 10_000;
   /** A fit that recognizes any movement less often than this is a weak one. */
   const RELIABLE_PERCENT = 95;
+  /** A fit that recognizes any movement less often than this cannot be saved. */
+  const SAVABLE_PERCENT = 90;
   const FAILURES: Record<CalibrationFailure, string> = {
     none: '',
     tooFewRows: 'Not enough of each movement was recorded.',
@@ -46,24 +53,16 @@
     outOfOrder: 'The band lost track of the session. Start again.',
   };
 
-  /** The game's two lanes, left to right, each with its gesture. */
-  const LANES = [
-    { direction: 'forward', animation: poleTipForwardAnimation },
-    { direction: 'back', animation: poleTipBackAnimation },
-  ] as const;
-
   const screen = new ScreenAwake();
   let schedule = $state.raw<Schedule | null>(null);
   let positionMs = $state<number | null>(null);
   let error = $state('');
-  let practising = $state(false);
-  let soundChecked = $state(false);
+  /** Set when Save is pressed, so a calibration the band already held on arrival does not count as this visit's. */
+  let savedHere = $state(false);
   /** Remembered on this phone, so the guide opens by itself only the first time. */
   const GUIDE_SEEN_KEY = 'opal-steps-guide-seen';
   let guideSeen = $state(localStorage.getItem(GUIDE_SEEN_KEY) !== null);
   let guiding = $state(false);
-  /** Back at the contact check while the band still holds a saved calibration. */
-  let recalibrating = $state(false);
   /** Whether the wearer went through the guide on this visit, so practice need not repeat it. */
   let guidedNow = $state(false);
   /** Set once a run's cues have all gone out, until the next session. */
@@ -89,8 +88,13 @@
   const collecting = $derived(phase === 'collecting' && !cancelled && asked !== 'begin');
   const settling = $derived((phase === 'settling' || asked === 'begin') && !cancelled);
   const ready = $derived(connection.connected && connection.band.calibrates);
+  const atContactCheck = $derived(
+    ready && !guiding && !running && !settling && !collecting && asked !== 'fit' && phase !== 'fitting' && phase !== 'fitted' && !(phase === 'saved' && savedHere),
+  );
   const unreliable = (percent: number | null | undefined): boolean => percent != null && percent < RELIABLE_PERCENT;
   const worthRepeating = $derived(status?.accuracyPercent.some(unreliable) ?? false);
+  const unsavable = (percent: number | null | undefined): boolean => percent != null && percent < SAVABLE_PERCENT;
+  const tooWeak = $derived(status?.accuracyPercent.some(unsavable) ?? false);
 
   function send(command: CalibrationCommand): void {
     void connection.band.sendCalibration(command).catch((failure: unknown) => {
@@ -106,6 +110,16 @@
     askedTimer = setTimeout(() => (asked = null), ANSWER_LIMIT_MILLIS);
     send({ kind });
   }
+
+  function save(): void {
+    savedHere = true;
+    ask('save');
+  }
+
+  // Practice is where a fresh calibration goes next.
+  $effect(() => {
+    if (savedHere && phase === 'saved') onCalibrated(guidedNow);
+  });
 
   $effect(() => {
     if (asked === null || status === statusWhenAsked) return;
@@ -123,8 +137,7 @@
 
   function begin(): void {
     guiding = false;
-    recalibrating = false;
-    practising = false;
+    savedHere = false;
     error = '';
     stopCues();
     cuesFinished = false;
@@ -140,7 +153,7 @@
     schedule = run;
     positionMs = 0;
     timer = setInterval(() => {
-      const at = performance.now() - startedAt;
+      const at = (performance.now() - startedAt) * connection.band.clockRate;
       positionMs = at;
       for (const edge of cursor.due(at)) send(edge.command);
       if (cursor.done && at >= CALIBRATION_DURATION_MS) {
@@ -226,10 +239,13 @@
 </script>
 
 <main class="shell">
-  <div class="screen-header">
-    <button onclick={leave}>Back</button>
-    <h1 class="title">Calibration</h1>
-  </div>
+  <ScreenHeader title="Calibration" onBack={leave}>
+    {#snippet action()}
+      {#if atContactCheck && guideSeen}
+        <button onclick={() => (guiding = true)}>Step by step</button>
+      {/if}
+    {/snippet}
+  </ScreenHeader>
 
   {#if !connection.connected}
     <p class="muted">Connect the band from the menu first.</p>
@@ -243,28 +259,20 @@
       <button onclick={cancel}>Cancel</button>
     </div>
   {:else if settling || (collecting && status?.failure === 'none' && !cuesFinished)}
-    <!-- The lanes are read while the band settles. Once it has, it waits here for the first cue. -->
+    <!-- The game plays in small while the band settles. Once it has, it waits here for the first cue. -->
     <div class="stack instruction">
-      <p class:away={!settling}>Hold still and read on</p>
+      <p class:away={!settling}>Hold still and watch</p>
       <p class:away={settling}>Ready</p>
     </div>
-    <progress max="100" value={settling ? (status?.progressPercent ?? 0) : 100}></progress>
-    <p class="muted">Rest your arm, hand relaxed on the pole, while the band settles.</p>
-    <!-- The playfield in small: each lane's block is its gesture, resting on the line. -->
-    <div class="lanes">
-      {#each LANES as lane (lane.direction)}
-        <div class="lane" style:--lane={laneColor(lane.direction)}>
-          <div class="falling"><img src={lane.animation} alt="" /></div>
-          <div class="under">
-            <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path d={laneArrow(lane.direction)} /></svg>
-            {laneLabel(lane.direction)}
-          </div>
-        </div>
-      {/each}
-    </div>
+    <GameDemo />
     <p>Follow the blocks, and keep your arm in a neutral pose when none are active.</p>
     <div class="row">
-      <button class="oval-button start" disabled={settling} onclick={startCues}>Start</button>
+      <button
+        class="oval-button fills start"
+        style:--filled={`${phase === 'settling' ? (status?.progressPercent ?? 0) : 0}%`}
+        disabled={settling}
+        onclick={startCues}>Start</button
+      >
       <button onclick={cancel}>Cancel</button>
     </div>
   {:else if phase === 'fitting' || asked === 'fit'}
@@ -283,34 +291,33 @@
       <button onclick={cancel}>Cancel</button>
     </div>
   {:else if phase === 'fitted' && status !== null}
-    <p class="instruction verdict" class:weak={worthRepeating}>{worthRepeating ? 'Weak calibration' : 'Good calibration'}</p>
+    <p class="instruction verdict" class:weak={worthRepeating} class:refused={tooWeak}>
+      {tooWeak ? 'Needs Recalibration' : worthRepeating ? 'Weak calibration' : 'Good calibration'}
+    </p>
     <table>
       <tbody>
         {#each CALIBRATION_CLASS_LABELS as label, index (label)}
           <tr>
             <td>{label}</td>
-            <td class:unreliable={unreliable(status.accuracyPercent[index])}>{status.accuracyPercent[index] ?? '–'}%</td>
+            <td class:unreliable={unreliable(status.accuracyPercent[index])} class:unsavable={unsavable(status.accuracyPercent[index])}>
+              {status.accuracyPercent[index] ?? '–'}%
+            </td>
             <td class="muted">{status.rows[index] ?? 0} windows</td>
           </tr>
         {/each}
       </tbody>
     </table>
     <!-- Always takes its line, so the buttons sit in one place for either verdict. -->
-    <p class:away={!worthRepeating}>Start over for more reliable commands.</p>
+    <div class="stack">
+      <p class:away={!worthRepeating || tooWeak}>Start over for more reliable commands.</p>
+      <p class:away={!tooWeak}>A movement scored under {SAVABLE_PERCENT}%. Start over.</p>
+    </div>
     <div class="row">
-      <button class="oval-button" disabled={asked === 'save'} onclick={() => ask('save')}>Save</button>
+      <button class="oval-button" disabled={tooWeak || asked === 'save'} onclick={save}>Save</button>
       <button onclick={begin}>Start over</button>
     </div>
-  {:else if phase === 'saved' && practising && !soundChecked}
-    <SoundCheck onHeard={() => (soundChecked = true)} />
-  {:else if phase === 'saved' && practising}
-    <PracticeRun onDone={back} onRecalibrate={begin} singlesGuided={guidedNow} />
-  {:else if phase === 'saved' && !recalibrating}
+  {:else if phase === 'saved' && savedHere}
     <p>Saved. The band now uses your calibration.</p>
-    <div class="row">
-      <button class="oval-button" onclick={() => (practising = true)}>Practice</button>
-      <button onclick={() => (recalibrating = true)}>Recalibrate</button>
-    </div>
   {:else if guiding}
     <section>
       <StepsGuide
@@ -325,14 +332,6 @@
       <p class="bad">{FAILURES[status.failure]}</p>
     {/if}
     <ContactCheck {contact} progress={checkProgress} onStart={() => (guideSeen ? begin() : (guiding = true))} onCheck={runCheck} />
-    {#if guideSeen}
-      <button onclick={() => (guiding = true)}>Step by step</button>
-    {/if}
-    <p class="muted">
-      Hold still for 30 seconds while the band settles, then follow the cues: move the pole tip forward or
-      back when a cue reaches the line, and hold until it ends. Between rounds, the screen asks for other movements.
-      It takes just over three minutes.
-    </p>
   {/if}
 
   {#if error !== ''}
@@ -341,6 +340,10 @@
 </main>
 
 <style>
+  /* The game's playfield fills what the header, its instruction, its buttons and the palm leave. */
+  main {
+    --playfield-height: max(240px, calc(100dvh - 182px - var(--palm)));
+  }
   progress {
     width: 100%;
   }
@@ -360,48 +363,15 @@
   .verdict.weak {
     color: var(--fair);
   }
+  /* Red is for what cannot be used, as on the contact check. */
+  .verdict.refused,
+  .unsavable {
+    color: var(--bad);
+  }
   .start {
     flex: 1;
   }
   .stack p {
     margin: 0;
-  }
-  .lanes {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    border: 1px solid var(--line);
-    border-radius: 10px;
-    background: var(--surface);
-  }
-  .falling {
-    padding: 10px 10px 0;
-  }
-  .lane + .lane .falling {
-    border-left: 1px solid var(--line);
-  }
-  .lanes img {
-    display: block;
-    width: min(100%, 116px);
-    aspect-ratio: 1;
-    margin: 0 auto;
-    object-fit: cover;
-    border: 4px solid var(--lane);
-    border-bottom: 0;
-    border-radius: 6px 6px 0 0;
-  }
-  .under {
-    display: grid;
-    justify-items: center;
-    gap: 2px;
-    padding: 6px 0 10px;
-    border-top: 4px solid var(--text);
-    font-size: 0.9rem;
-  }
-  .under svg {
-    fill: none;
-    stroke: var(--lane);
-    stroke-width: 2.5;
-    stroke-linecap: round;
-    stroke-linejoin: round;
   }
 </style>

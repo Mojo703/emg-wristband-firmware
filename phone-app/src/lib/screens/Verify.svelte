@@ -2,11 +2,11 @@
   import { onDestroy } from 'svelte';
   import { connection } from '../band/connection.svelte.ts';
   import GestureDemo from '../calibration/GestureDemo.svelte';
+  import ScreenHeader from './ScreenHeader.svelte';
   import { COMMAND_WINDOW_MS, commandLabel, type PracticeCommand } from '../calibration/practice.ts';
   import { gestureSteps } from '../calibration/steps.ts';
   import { TONES, play } from '../sound.ts';
   import {
-    PASS_FRACTION,
     VERIFY_COMMANDS,
     VERIFY_SEED,
     Verification,
@@ -100,7 +100,7 @@
     lastFeedback = null;
     record = {
       id: startedAt.toISOString(),
-      wearer: wearer.trim(),
+      wearer: wearer.trim() || 'Unnamed',
       startedAt: startedAt.toISOString(),
       sensitivity: connection.settings?.sensitivity ?? null,
       seed: VERIFY_SEED,
@@ -153,10 +153,7 @@
 </script>
 
 <main class="shell">
-  <div class="screen-header">
-    <button onclick={leave}>Back</button>
-    <h1 class="title">Verify</h1>
-  </div>
+  <ScreenHeader title="Long Practice" onBack={leave} />
 
   {#if view !== null}
     <div class="dots" role="progressbar" aria-valuemin="0" aria-valuemax={view.total} aria-valuenow={view.index}>
@@ -204,10 +201,6 @@
           <td>{total.right} of {total.right + total.wrong} right, {percent(total.fraction)}</td>
         </tr>
         <tr>
-          <td>R1 at {percent(PASS_FRACTION)}</td>
-          <td class:good={total.passes} class:fair={!total.passes}>{total.passes ? 'Pass' : 'Not met'}</td>
-        </tr>
-        <tr>
           <td>Nothing detected, tried again</td>
           <td>{shown.attempts.reduce((sum, attempt) => sum + attempt.nothingDetected, 0)}</td>
         </tr>
@@ -224,10 +217,10 @@
   {:else}
     <label class="wearer">
       Wearer
-      <input type="text" bind:value={wearer} autocomplete="off" />
+      <input type="text" bind:value={wearer} placeholder="Your Name" autocomplete="off" />
     </label>
     <p class="muted">Calibrate first. Then make each movement the screen asks for, 40 in all.</p>
-    <button class="oval-button" disabled={!connection.connected || wearer.trim() === ''} onclick={start}>Start</button>
+    <button class="oval-button" disabled={!connection.connected} onclick={start}>Start</button>
     {#if runs.length > 0}
       <ul class="runs">
         {#each runs as run (run.id)}
@@ -297,12 +290,6 @@
   }
   .total td {
     font-weight: 600;
-  }
-  .good {
-    color: var(--good);
-  }
-  .fair {
-    color: var(--fair);
   }
   .runs {
     display: grid;

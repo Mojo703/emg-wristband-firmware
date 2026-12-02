@@ -1,20 +1,22 @@
 <script lang="ts">
   import Bench from '$lib/bench/Bench.svelte';
-  import Collect from '$lib/collect/Collect.svelte';
   import Splash from './lib/screens/Splash.svelte';
   import Menu from './lib/screens/Menu.svelte';
   import Calibration from './lib/screens/Calibration.svelte';
   import GestureConfig from './lib/screens/GestureConfig.svelte';
-  import Verify from './lib/screens/Verify.svelte';
+  import Practice from './lib/screens/Practice.svelte';
   import { connection } from './lib/band/connection.svelte.ts';
+  import SimulatorPanel from './lib/band/SimulatorPanel.svelte';
   import { TONES, play, unlockSound } from './lib/sound.ts';
 
-  type Screen = 'splash' | 'menu' | 'calibration' | 'gesture-config' | 'verify' | 'collect';
+  type Screen = 'splash' | 'menu' | 'calibration' | 'practice' | 'gesture-config';
 
   // The link bench stays reachable at #bench for the ble-gatt-bench firmware.
   const hash = typeof location !== 'undefined' ? location.hash : '';
 
-  let screen = $state<Screen>(hash === '#collect' ? 'collect' : 'splash');
+  let screen = $state<Screen>('splash');
+  /** Whether the calibration that led to practice took the wearer through the steps guide. */
+  let guided = $state(false);
 
   function go(next: Screen): void {
     screen = next;
@@ -24,7 +26,7 @@
     screen = 'menu';
   }
 
-  // Practice and Verify play their own outcome sounds; every screen hears the window open.
+  // Practice plays its own outcome sounds; every screen hears the window open.
   $effect(() => {
     document.addEventListener('pointerdown', unlockSound);
     document.addEventListener('pointerup', unlockSound);
@@ -49,16 +51,26 @@
 {:else if screen === 'menu'}
   <Menu
     onCalibration={() => go('calibration')}
+    onPractice={() => {
+      guided = false;
+      go('practice');
+    }}
     onGestureConfig={() => go('gesture-config')}
-    onVerify={() => go('verify')}
-    onCollect={() => go('collect')}
   />
 {:else if screen === 'calibration'}
-  <Calibration back={backToMenu} />
-{:else if screen === 'verify'}
-  <Verify back={backToMenu} />
-{:else if screen === 'gesture-config'}
-  <GestureConfig back={backToMenu} />
+  <Calibration
+    back={backToMenu}
+    onCalibrated={(wasGuided) => {
+      guided = wasGuided;
+      go('practice');
+    }}
+  />
+{:else if screen === 'practice'}
+  <Practice back={backToMenu} onCalibrate={() => go('calibration')} singlesGuided={guided} />
 {:else}
-  <Collect back={backToMenu} />
+  <GestureConfig back={backToMenu} />
+{/if}
+
+{#if connection.simulator !== null && connection.showsSimulatorPanel}
+  <SimulatorPanel band={connection.simulator} />
 {/if}

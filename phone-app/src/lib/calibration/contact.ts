@@ -66,6 +66,12 @@ function count(contact: readonly Contact[], test: (badness: number) => boolean):
 }
 
 const unusable = (badness: number) => badness >= 1;
+/** A calibration still works with this many channels too noisy to use. */
+const UNUSABLE_TOLERATED = 3;
+
+export function fineToStart(contact: readonly Contact[]): boolean {
+  return count(contact, unusable) <= UNUSABLE_TOLERATED;
+}
 const noisy = (badness: number) => badness > NOISY && badness < 1;
 
 function channels(number: number): string {
@@ -83,6 +89,9 @@ export function contactSuggestion(contact: readonly Contact[]): string {
   const perModule = [0, 1].map((module) =>
     count(contact.slice(module * CHANNELS_PER_MODULE, (module + 1) * CHANNELS_PER_MODULE), unusable),
   );
+  if (bad <= UNUSABLE_TOLERATED) {
+    return `${channels(bad)} ${bad === 1 ? 'is' : 'are'} too noisy to use. Calibration will still work.`;
+  }
   const offSkin = perModule.findIndex((number) => number >= MODULE_OFF_SKIN);
   if (offSkin !== -1) {
     return `The ${MODULE_NAMES[offSkin]} aren\u2019t picking up a clean signal. Turn the band so they sit flat against your wrist, then tighten the strap one notch.`;
@@ -90,9 +99,13 @@ export function contactSuggestion(contact: readonly Contact[]): string {
   return `${channels(bad)} ${bad === 1 ? 'is' : 'are'} too noisy to use. Keep your arm relaxed and still, then tighten the strap one notch or reseat the band.`;
 }
 
-/** Green through orange to red as a channel goes from clean to unusable. */
+/** Where a channel's colour is fully orange. It starts to leave green as it starts to count as noisy. */
+const ORANGE_FROM = 0.8;
+
+/** Green, then through to orange as a channel gets noisy. Red only once it is unusable. */
 export function contactColor(badness: Contact): string {
   if (badness === null) return 'var(--line)';
-  if (badness <= 0.5) return `color-mix(in oklab, var(--fair) ${Math.round(badness * 200)}%, var(--good))`;
-  return `color-mix(in oklab, var(--bad) ${Math.round((badness - 0.5) * 200)}%, var(--fair))`;
+  if (badness >= 1) return 'var(--bad)';
+  const orange = clamp((badness - NOISY) / (ORANGE_FROM - NOISY));
+  return `color-mix(in oklab, var(--fair) ${Math.round(orange * 100)}%, var(--good))`;
 }

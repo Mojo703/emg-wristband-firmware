@@ -2,6 +2,7 @@
   import { connection } from '../band/connection.svelte.ts';
   import { DEFAULT_VOLUME_STEPS, MAX_VOLUME_STEPS, TIP_BACK, TIP_FORWARD, gestureLabel, type Binding } from '../band/protocol.ts';
   import { MEDIA_KEYS } from '../bench/protocol.ts';
+  import ScreenHeader from './ScreenHeader.svelte';
   import poleTipForwardAnimation from '../../assets/gestures/pole-tip-forward.gif';
   import poleTipBackAnimation from '../../assets/gestures/pole-tip-back.gif';
 
@@ -149,10 +150,7 @@
 </script>
 
 <main class="shell">
-  <div class="screen-header">
-    <button onclick={back}>Back</button>
-    <h1 class="title brand-title">Gesture Configuration</h1>
-  </div>
+  <ScreenHeader title="Gesture Configuration" onBack={back} />
 
   {#if !connection.connected}
     <p class="muted">Connect from the menu first to load or save a mapping.</p>
@@ -194,18 +192,19 @@
     </div>
   </div>
 
-  <label>
-    Volume steps per gesture
-    <select bind:value={volumeSteps}>
-      {#each Array.from({ length: MAX_VOLUME_STEPS }, (_, index) => index + 1) as steps (steps)}
-        <option value={steps}>{steps}</option>
-      {/each}
-    </select>
-  </label>
-
   <div class="row" style="justify-content: space-between">
-    <button onclick={clearAll}>Clear</button>
-    <button class="primary" onclick={save} disabled={!connection.connected || connection.busy !== null}>Save</button>
+    <label>
+      Volume steps
+      <select class="steps" bind:value={volumeSteps}>
+        {#each Array.from({ length: MAX_VOLUME_STEPS }, (_, index) => index + 1) as steps (steps)}
+          <option value={steps}>{steps}</option>
+        {/each}
+      </select>
+    </label>
+    <span class="row">
+      <button onclick={clearAll}>Clear</button>
+      <button class="primary" onclick={save} disabled={!connection.connected || connection.busy !== null}>Save</button>
+    </span>
   </div>
 
   {#if connection.log.length > 0}
@@ -244,3 +243,9 @@
     <span class="gesture-name">{gestureLabel(gesture)}</span>
   {/if}
 {/snippet}
+
+<style>
+  .steps {
+    width: 4em;
+  }
+</style>
