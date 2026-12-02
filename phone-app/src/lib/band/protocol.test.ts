@@ -7,6 +7,7 @@ import {
   decodeGestureEvent,
   decodeHealth,
   decodeLeadOffSnapshot,
+  DEFAULT_VOLUME_STEPS,
   decodeSettings,
   encodeCalibrationCommand,
   encodeSettings,
@@ -14,7 +15,7 @@ import {
 } from './protocol.ts';
 
 // The same bytes `settings_service.rs` pins in its own tests.
-const DEMO_SETTINGS = [1, 2, 2, 2, 0xcd, 0x00, 3, 0xff, 0xb5, 0x00];
+const DEMO_SETTINGS = [1, 2, 2, 2, 0xcd, 0x00, 3, 0xff, 0xb5, 0x00, 3];
 
 test('settings encode to the layout the band parses', () => {
   const encoded = encodeSettings({
@@ -23,6 +24,7 @@ test('settings encode to the layout the band parses', () => {
       { gesture: 2, double: true, usage: 0x00cd },
       { gesture: 3, double: false, usage: 0x00b5 },
     ],
+    volumeSteps: 3,
   });
   assert.deepEqual([...encoded], DEMO_SETTINGS);
 });
@@ -34,7 +36,12 @@ test('settings decode from the layout the band sends', () => {
       { gesture: 2, double: true, usage: 0x00cd },
       { gesture: 3, double: false, usage: 0x00b5 },
     ],
+    volumeSteps: 3,
   });
+});
+
+test('a settings record without volume steps reads as the default', () => {
+  assert.equal(decodeSettings(new DataView(Uint8Array.of(1, 0).buffer)).volumeSteps, DEFAULT_VOLUME_STEPS);
 });
 
 test('a short settings record is refused', () => {

@@ -28,7 +28,7 @@ pub struct CommandGrammar {
 
 impl CommandGrammar {
     /// From the first latch's onset to the second's.
-    pub const WINDOW_US: u64 = 2_000_000;
+    pub const WINDOW_US: u64 = 3_000_000;
 
     pub const fn new(single_tau: f32) -> Self {
         Self {

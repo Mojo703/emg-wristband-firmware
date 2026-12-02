@@ -12,6 +12,8 @@
 //! byte 1      binding count N, at most MAX_BINDINGS
 //! N x 4 bytes gesture (CalibrationGesture::index), the same gesture again
 //!             for a double or NO_GESTURE for a single, media usage (u16 LE)
+//! 1 byte      volume presses per volume command, 1 to MAX_VOLUME_STEPS; a
+//!             record that ends before it reads as DEFAULT_VOLUME_STEPS
 //! ```
 //!
 //! Gesture event, notified on each command, and on each atom latch while
@@ -20,7 +22,8 @@
 //! ```text
 //! bytes 0-1   sequence (u16 LE, wraps), so a repeated event is a new one
 //! byte 2      kind (GestureEventKind): 0 command sent, 1 atom latched, 2
-//!             command held back by motion, 3 command with no key bound
+//!             latch held back by a raised threshold, 3 command with no key
+//!             bound
 //! byte 3      gesture (CalibrationGesture::index)
 //! byte 4      the same gesture for a double, NO_GESTURE for a single or an
 //!             atom
@@ -114,7 +117,10 @@ pub const NO_GESTURE: u8 = u8::MAX;
 
 const SETTINGS_HEADER: usize = 2;
 const BINDING_BYTES: usize = 4;
-pub const SETTINGS_MAX_LEN: usize = SETTINGS_HEADER + MAX_BINDINGS * BINDING_BYTES;
+pub const SETTINGS_MAX_LEN: usize = SETTINGS_HEADER + MAX_BINDINGS * BINDING_BYTES + 1;
+/// Each press is one of the phone's volume steps.
+pub const MAX_VOLUME_STEPS: u8 = 4;
+pub const DEFAULT_VOLUME_STEPS: u8 = 2;
 pub const GESTURE_EVENT_LEN: usize = 7;
 
 pub const HEALTH_VERSION: u8 = 1;
@@ -171,6 +177,7 @@ pub struct CommandBinding {
 pub struct BandSettings {
     pub sensitivity: Sensitivity,
     pub bindings: Vec<CommandBinding>,
+    pub volume_steps: u8,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -306,6 +313,7 @@ pub enum SettingsError {
         second: u8,
     },
     UnknownMediaUsage(u16),
+    VolumeStepsOutOfRange(u8),
     BadCalibrationCommand,
 }
 
@@ -329,6 +337,12 @@ impl core::fmt::Display for SettingsError {
             Self::UnknownMediaUsage(usage) => {
                 write!(formatter, "no media key has usage {usage:#06x}")
             }
+            Self::VolumeStepsOutOfRange(steps) => {
+                write!(
+                    formatter,
+                    "{steps} volume steps, not 1 to {MAX_VOLUME_STEPS}"
+                )
+            }
             Self::BadCalibrationCommand => write!(formatter, "not a calibration command"),
         }
     }
@@ -339,7 +353,7 @@ impl std::error::Error for SettingsError {}
 impl BandSettings {
     pub fn encode(&self) -> Vec<u8> {
         let bindings = &self.bindings[..self.bindings.len().min(MAX_BINDINGS)];
-        let mut out = Vec::with_capacity(SETTINGS_HEADER + bindings.len() * BINDING_BYTES);
+        let mut out = Vec::with_capacity(SETTINGS_HEADER + bindings.len() * BINDING_BYTES + 1);
         out.push(self.sensitivity.code());
         out.push(bindings.len() as u8);
         for binding in bindings {
@@ -347,6 +361,7 @@ impl BandSettings {
             out.push(second_byte(binding.gesture, binding.double));
             out.extend_from_slice(&binding.key.usage().to_le_bytes());
         }
+        out.push(self.volume_steps);
         out
     }
 
@@ -393,9 +408,14 @@ impl BandSettings {
                 })
             })
             .collect::<Result<_, _>>()?;
+        let volume_steps = body.get(needed).copied().unwrap_or(DEFAULT_VOLUME_STEPS);
+        if !(1..=MAX_VOLUME_STEPS).contains(&volume_steps) {
+            return Err(SettingsError::VolumeStepsOutOfRange(volume_steps));
+        }
         Ok(Self {
             sensitivity,
             bindings,
+            volume_steps,
         })
     }
 }
@@ -584,6 +604,7 @@ mod tests {
                     key: MediaKey::NextTrack,
                 },
             ],
+            volume_steps: 3,
         }
     }
 
@@ -593,7 +614,7 @@ mod tests {
     fn settings_encode_to_the_documented_layout() {
         assert_eq!(
             demo_settings().encode(),
-            [1, 2, 2, 2, 0xCD, 0x00, 3, 0xFF, 0xB5, 0x00]
+            [1, 2, 2, 2, 0xCD, 0x00, 3, 0xFF, 0xB5, 0x00, 3]
         );
     }
 
@@ -610,7 +631,24 @@ mod tests {
             Ok(BandSettings {
                 sensitivity: Sensitivity::High,
                 bindings: vec![],
+                volume_steps: DEFAULT_VOLUME_STEPS,
             })
+        );
+    }
+
+    #[test]
+    fn volume_steps_outside_one_to_the_maximum_are_refused() {
+        assert_eq!(
+            BandSettings::parse(&[2, 0, 0]),
+            Err(SettingsError::VolumeStepsOutOfRange(0))
+        );
+        assert_eq!(
+            BandSettings::parse(&[2, 0, MAX_VOLUME_STEPS + 1]),
+            Err(SettingsError::VolumeStepsOutOfRange(MAX_VOLUME_STEPS + 1))
+        );
+        assert_eq!(
+            BandSettings::parse(&[2, 0, MAX_VOLUME_STEPS]).map(|settings| settings.volume_steps),
+            Ok(MAX_VOLUME_STEPS)
         );
     }
 

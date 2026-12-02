@@ -45,8 +45,8 @@ pub(crate) struct GestureNotice {
     pub gesture: CalibrationGesture,
     pub double: bool,
     pub key: Option<MediaKey>,
-    /// Whether the key goes out over HID, or only the notification.
-    pub press: bool,
+    /// How many times the key goes out over HID; 0 sends only the notification.
+    pub presses: u8,
 }
 
 enum Outbound {
@@ -314,8 +314,8 @@ fn run(
         loop {
             match inbox.take() {
                 Some(Outbound::Gesture(notice)) => {
-                    if let (true, Some(key)) = (notice.press, notice.key) {
-                        match phone.press(key) {
+                    if let (presses @ 1.., Some(key)) = (notice.presses, notice.key) {
+                        match phone.press_times(key, presses) {
                             Delivery::Sent => info!(
                                 "sent {key:?} for {:?}{}",
                                 notice.gesture,

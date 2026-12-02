@@ -70,6 +70,13 @@ pub struct Settings {
     pub sensitivity: Sensitivity,
     #[serde(default = "default_commands")]
     pub commands: Vec<CommandKey>,
+    /// Presses a volume command sends, each one phone volume step.
+    #[serde(default = "default_volume_steps")]
+    pub volume_steps: u8,
+}
+
+fn default_volume_steps() -> u8 {
+    settings_service::DEFAULT_VOLUME_STEPS
 }
 
 const TIP_FORWARD: u8 = 0;
@@ -92,6 +99,7 @@ impl Default for Settings {
         Self {
             sensitivity: Sensitivity::Low,
             commands: default_commands(),
+            volume_steps: default_volume_steps(),
         }
     }
 }
@@ -107,6 +115,14 @@ impl Settings {
             .iter()
             .find(|bound| bound.atom == atom && bound.double == double)
             .map(|bound| bound.key)
+    }
+
+    /// How many presses `key` takes.
+    pub fn presses_for(&self, key: MediaKey) -> u8 {
+        match key {
+            MediaKey::VolumeUp | MediaKey::VolumeDown => self.volume_steps,
+            _ => 1,
+        }
     }
 
     /// The record the settings service carries: every bound command of an
@@ -125,6 +141,7 @@ impl Settings {
                     })
                 })
                 .collect(),
+            volume_steps: self.volume_steps,
         }
     }
 
@@ -132,6 +149,7 @@ impl Settings {
     /// unbound. Commands of gestures this model does not score are ignored.
     pub fn apply_band(&mut self, band: &BandSettings) {
         self.sensitivity = band.sensitivity.into();
+        self.volume_steps = band.volume_steps;
         self.commands.clear();
         for binding in &band.bindings {
             let Some(atom) = active_gesture_index(binding.gesture) else {

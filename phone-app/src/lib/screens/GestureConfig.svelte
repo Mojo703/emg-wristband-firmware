@@ -1,6 +1,6 @@
 <script lang="ts">
   import { connection } from '../band/connection.svelte.ts';
-  import { TIP_BACK, TIP_FORWARD, gestureLabel, type Binding } from '../band/protocol.ts';
+  import { DEFAULT_VOLUME_STEPS, MAX_VOLUME_STEPS, TIP_BACK, TIP_FORWARD, gestureLabel, type Binding } from '../band/protocol.ts';
   import { MEDIA_KEYS } from '../bench/protocol.ts';
   import poleTipForwardAnimation from '../../assets/gestures/pole-tip-forward.gif';
   import poleTipBackAnimation from '../../assets/gestures/pole-tip-back.gif';
@@ -51,6 +51,7 @@
   };
 
   let assignment = $state<Record<string, string | null>>(Object.fromEntries(TILES.map((tile) => [tile.id, null])));
+  let volumeSteps = $state(DEFAULT_VOLUME_STEPS);
   let dragging = $state<{ command: string; x: number; y: number } | null>(null);
   let hoverTileId = $state<string | null>(null);
   // Gestures whose animation failed to load; they fall back to their name.
@@ -70,6 +71,7 @@
       if (tile && commandById(id) && !Object.values(next).includes(id)) next[tile.id] = id;
     }
     assignment = next;
+    volumeSteps = settings.volumeSteps;
   });
 
   function tileUnderPoint(x: number, y: number): string | null {
@@ -125,7 +127,7 @@
       const command = commandById(assignment[tile.id] ?? '');
       return command ? [{ gesture: command.gesture, double: command.double, usage: tile.usage }] : [];
     });
-    return connection.writeSettings({ sensitivity: connection.settings?.sensitivity ?? 1, bindings });
+    return connection.writeSettings({ sensitivity: connection.settings?.sensitivity ?? 1, bindings, volumeSteps });
   }
 </script>
 
@@ -168,6 +170,15 @@
       <button type="button" class="gesture-chip" class:lifted={dragging?.command === command} onpointerdown={(event) => startDrag(event, command)}>{@render commandFace(command)}</button>
     {/each}
   </div>
+
+  <label>
+    Volume steps per gesture
+    <select bind:value={volumeSteps}>
+      {#each Array.from({ length: MAX_VOLUME_STEPS }, (_, index) => index + 1) as steps (steps)}
+        <option value={steps}>{steps}</option>
+      {/each}
+    </select>
+  </label>
 
   <div class="row" style="justify-content: space-between">
     <button onclick={clearAll}>Clear</button>

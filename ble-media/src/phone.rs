@@ -33,6 +33,8 @@ use crate::hid;
 
 /// How long a key is held before its release report goes out.
 pub const KEY_HOLD: Duration = Duration::from_millis(20);
+/// How long after a release the next press of a repeated key goes out.
+pub const KEY_GAP: Duration = Duration::from_millis(30);
 
 /// How long a refused advertising start waits before the tick tries again.
 /// NimBLE refuses while it is still closing a connection, which takes a few
@@ -211,17 +213,23 @@ pub enum PhoneLink {
     },
 }
 
-/// The gap between a press report and its release, as a deadline the caller's
-/// tick walks down.
+/// The gap between a press report and its release, and the presses of the
+/// same key still owed after it, as deadlines the caller's tick walks down.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct KeyHold {
     remaining: Option<Duration>,
+    repeat: Option<(MediaKey, u8)>,
+    gap: Option<Duration>,
 }
 
 impl KeyHold {
     /// Nothing held.
     pub const fn idle() -> Self {
-        Self { remaining: None }
+        Self {
+            remaining: None,
+            repeat: None,
+            gap: None,
+        }
     }
 
     /// Whether a key is down right now and owed a release.
@@ -234,7 +242,21 @@ impl KeyHold {
     }
 
     fn disarm(&mut self) {
-        self.remaining = None;
+        *self = Self::idle();
+    }
+
+    /// Walk the gap before a repeated press down by `elapsed`; the key when
+    /// that press is due now.
+    fn next_press(&mut self, elapsed: Duration) -> Option<MediaKey> {
+        let gap = self.gap?;
+        if let Some(left) = gap.checked_sub(elapsed).filter(|left| !left.is_zero()) {
+            self.gap = Some(left);
+            return None;
+        }
+        self.gap = None;
+        let (key, presses) = self.repeat?;
+        self.repeat = (presses > 1).then_some((key, presses - 1));
+        Some(key)
     }
 
     /// Walk the deadline down by `elapsed`; true when the release is due now.
@@ -250,6 +272,9 @@ impl KeyHold {
             }
             _ => {
                 self.remaining = None;
+                if self.repeat.is_some() {
+                    self.gap = Some(KEY_GAP);
+                }
                 true
             }
         }
@@ -411,6 +436,12 @@ impl<R: Radio> Phone<R> {
 
     /// Send a committed key, and arm its release for a later [`Phone::tick`].
     pub fn press(&mut self, key: MediaKey) -> Delivery {
+        self.press_times(key, 1)
+    }
+
+    /// Press `key` `times` times, each press held for [`KEY_HOLD`] and the next
+    /// one [`KEY_GAP`] after its release. A new press drops any still owed.
+    pub fn press_times(&mut self, key: MediaKey, times: u8) -> Delivery {
         let state = self.state();
         let Phone::Ready { radio, hold, .. } = self else {
             return Delivery::Dropped(state);
@@ -424,6 +455,8 @@ impl<R: Radio> Phone<R> {
                 // single usage field, so the new usage *is* the old one's
                 // release as far as the host is concerned.
                 hold.arm();
+                hold.repeat = (times > 1).then_some((key, times - 1));
+                hold.gap = None;
                 Delivery::Sent
             }
             Err(err) => Delivery::Failed(reason(&err)),
@@ -454,6 +487,12 @@ impl<R: Radio> Phone<R> {
         };
         if hold.elapse(elapsed) {
             let _ = radio.notify(hid::RELEASE_REPORT);
+        }
+        if let Some(key) = hold.next_press(elapsed) {
+            match radio.notify(key.press_report()) {
+                Ok(()) => hold.arm(),
+                Err(_) => hold.disarm(),
+            }
         }
 
         // The band owns its link settings. iOS bonds before anything else, so
@@ -1148,6 +1187,49 @@ mod tests {
 
         phone.tick(Duration::from_millis(5));
         assert_eq!(bench.reports.borrow().len(), 3);
+    }
+
+    #[test]
+    fn a_repeated_press_releases_and_presses_again_after_the_gap() {
+        let (mut phone, bench) = paired();
+        let press = MediaKey::VolumeUp.press_report();
+
+        assert_eq!(phone.press_times(MediaKey::VolumeUp, 3), Delivery::Sent);
+        for _ in 0..40 {
+            phone.tick(SESSION_TICK);
+        }
+        assert_eq!(
+            bench.reports.borrow().as_slice(),
+            [
+                press,
+                hid::RELEASE_REPORT,
+                press,
+                hid::RELEASE_REPORT,
+                press,
+                hid::RELEASE_REPORT
+            ]
+        );
+    }
+
+    #[test]
+    fn a_new_press_drops_the_presses_still_owed() {
+        let (mut phone, bench) = paired();
+
+        phone.press_times(MediaKey::VolumeUp, 4);
+        phone.tick(Duration::from_millis(25));
+        phone.press(MediaKey::PlayPause);
+        for _ in 0..40 {
+            phone.tick(SESSION_TICK);
+        }
+        assert_eq!(
+            bench.reports.borrow().as_slice(),
+            [
+                MediaKey::VolumeUp.press_report(),
+                hid::RELEASE_REPORT,
+                MediaKey::PlayPause.press_report(),
+                hid::RELEASE_REPORT,
+            ]
+        );
     }
 
     /// Disabling is observable to the wearer and to the phone: advertising

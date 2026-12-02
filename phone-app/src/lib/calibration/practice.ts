@@ -8,7 +8,7 @@ import { gestureLabel, type GestureEvent } from '../band/protocol.ts';
 export const SINGLE_TARGET = 3;
 export const DOUBLE_TARGET = 2;
 /** `emg_runtime::CommandGrammar::WINDOW_US`. */
-export const COMMAND_WINDOW_MS = 2000;
+export const COMMAND_WINDOW_MS = 3000;
 /** The band settles a single a window or so after its command window closes. */
 const SETTLE_SLACK_MS = 1000;
 export const STILLNESS_MS = 30_000;

@@ -2,9 +2,11 @@
 // `ble-media/src/settings_service.rs` by hand; change both.
 //
 // Settings record: sensitivity code, binding count N, then N x (gesture index,
-// the same index again for a double or 255 for a single, media usage u16 LE).
-// Gesture event: sequence u16 LE, kind (0 command, 1 atom latched, 2 held back
-// by motion, 3 unbound command), gesture index, the same index for a double or
+// the same index again for a double or 255 for a single, media usage u16 LE),
+// then volume presses per volume command (1 to MAX_VOLUME_STEPS;
+// DEFAULT_VOLUME_STEPS if absent).
+// Gesture event: sequence u16 LE, kind (0 command, 1 atom latched, 2 latch
+// held back by a raised threshold, 3 unbound command), gesture index, the same index for a double or
 // 255 otherwise, media usage u16 LE (0 for none). Health record: version, reset reason, flags (bit 0: previous
 // run present), zero, boot count u32 LE, then this run and the previous run,
 // each uptime s u32, lowest free heap u32, disconnects u16, last disconnect
@@ -78,7 +80,11 @@ const NO_GESTURE = 0xff;
 export interface BandSettings {
   readonly sensitivity: number;
   readonly bindings: readonly Binding[];
+  readonly volumeSteps: number;
 }
+
+export const MAX_VOLUME_STEPS = 4;
+export const DEFAULT_VOLUME_STEPS = 2;
 
 export const GESTURE_EVENT_KINDS = ['command', 'atom', 'heldBack', 'unbound'] as const;
 export type GestureEventKind = (typeof GESTURE_EVENT_KINDS)[number];
@@ -96,7 +102,7 @@ const BINDING_BYTES = 4;
 const GESTURE_EVENT_LENGTH = 7;
 
 export function encodeSettings(settings: BandSettings): Uint8Array {
-  const bytes = new Uint8Array(SETTINGS_HEADER + settings.bindings.length * BINDING_BYTES);
+  const bytes = new Uint8Array(SETTINGS_HEADER + settings.bindings.length * BINDING_BYTES + 1);
   const view = new DataView(bytes.buffer);
   view.setUint8(0, settings.sensitivity);
   view.setUint8(1, settings.bindings.length);
@@ -106,6 +112,7 @@ export function encodeSettings(settings: BandSettings): Uint8Array {
     view.setUint8(at + 1, binding.double ? binding.gesture : NO_GESTURE);
     view.setUint16(at + 2, binding.usage, true);
   });
+  view.setUint8(bytes.length - 1, settings.volumeSteps);
   return bytes;
 }
 
@@ -126,7 +133,9 @@ export function decodeSettings(view: DataView): BandSettings {
       usage: view.getUint16(at + 2, true),
     });
   }
-  return { sensitivity: view.getUint8(0), bindings };
+  const end = SETTINGS_HEADER + count * BINDING_BYTES;
+  const volumeSteps = view.byteLength > end ? view.getUint8(end) : DEFAULT_VOLUME_STEPS;
+  return { sensitivity: view.getUint8(0), bindings, volumeSteps };
 }
 
 export function decodeGestureEvent(view: DataView): GestureEvent {

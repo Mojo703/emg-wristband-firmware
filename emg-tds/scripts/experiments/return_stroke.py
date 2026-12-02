@@ -172,6 +172,43 @@ def offset_spine(probabilities, tau, headroom, decay_per_window, neutral_below):
     return np.array(commands), np.array(actives)
 
 
+def eased_spine(probabilities, tau, other_share, same_tau, same_streak):
+    """The shipped offset spine, plus a second tip of the same atom inside the
+    2 s command window that needs only `same_tau` and `same_streak` windows."""
+    state, command, streak = "idle", 0, 0
+    offsets = np.zeros(replay.NEGATIVE)
+    last_atom, since = None, np.inf
+    commands, actives = [], []
+    for row in probabilities:
+        offsets *= 0.88
+        since += WINDOW_MILLISECONDS
+        candidate = int(np.argmax(row[: replay.NEGATIVE]))
+        eased = candidate == last_atom and since <= DOUBLE_WINDOW_MILLISECONDS
+        threshold = same_tau if eased else tau + min(offsets[candidate], 0.8) * (1 - tau)
+        needed = same_streak if eased else replay.COMMIT_STREAK
+        if row[candidate] < threshold:
+            state, streak = "idle", 0
+        elif state == "idle":
+            state, command, streak = "arming", candidate, 1
+            if streak >= needed:
+                state = "active"
+        elif state == "arming" and command == candidate:
+            streak += 1
+            if streak >= needed:
+                state = "active"
+        elif state == "active" and command == candidate:
+            pass
+        else:
+            state, command, streak = "arming", candidate, 1
+        if state == "active" and not (actives and actives[-1]):
+            offsets[[a for a in range(replay.NEGATIVE) if a != command]] = other_share
+            if not eased:
+                last_atom, since = command, 0
+        commands.append(candidate)
+        actives.append(state == "active")
+    return np.array(commands), np.array(actives)
+
+
 def measure(probabilities, session, decide):
     commands, actives = decide(probabilities)
     onsets = np.flatnonzero(np.diff(np.r_[0, actives.astype(int)]) == 1)
@@ -233,6 +270,17 @@ def line(label, pooled, delays):
 
 def main():
     sessions = replay.load_sessions()
+    if "--double" in sys.argv:
+        for label, decide in [
+            ("tau 0.6, offsets", lambda p: eased_spine(p, 0.6, 0.5, 0.6, 3)),
+            ("tau 0.7, offsets (shipped)", lambda p: eased_spine(p, 0.7, 0.5, 0.7, 3)),
+            ("tau 0.7, second tip 0.6", lambda p: eased_spine(p, 0.7, 0.5, 0.6, 3)),
+            ("tau 0.7, second tip 0.5", lambda p: eased_spine(p, 0.7, 0.5, 0.5, 3)),
+            ("tau 0.7, second tip 0.6 in 2 windows", lambda p: eased_spine(p, 0.7, 0.5, 0.6, 2)),
+            ("tau 0.7, second tip 0.7 in 2 windows", lambda p: eased_spine(p, 0.7, 0.5, 0.7, 2)),
+        ]:
+            print(line(label, *run(sessions, "covariance", False, decide)))
+        return
     if "--offset" in sys.argv:
         tau = 0.6
         print(line("spine", *run(sessions, "covariance", False, lambda p: spine(p, tau))))

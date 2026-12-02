@@ -49,6 +49,9 @@ pub struct RejectPipeline {
     offsets: Vec<f32>,
     /// Every command, from [`RejectPipeline::raise`] with no exception.
     raised: f32,
+    /// The command whose threshold [`RejectPipeline::ease`] lowered for the
+    /// next window.
+    eased: Option<u8>,
     /// The command scoring above τ but under `raised`, and for how many
     /// windows in a row.
     held: Option<(u8, usize)>,
@@ -75,6 +78,10 @@ impl RejectPipeline {
     pub const OFFSET_CAP: f32 = 0.8;
     /// Per 250 ms window: offsets fade with a time constant of about 2 s.
     pub const OFFSET_FADE: f32 = 0.88;
+    /// How far [`RejectPipeline::ease`] lowers a threshold, as a share of τ:
+    /// τ 0.7 becomes 0.6. Replayed by `return_stroke.py --double` with no rise
+    /// in accidental doubles.
+    pub const EASE: f32 = 0.15;
 
     pub fn new(num_commands: usize, tau: f32) -> Self {
         Self {
@@ -83,6 +90,7 @@ impl RejectPipeline {
             vote: VoteState::Idle,
             offsets: vec![0.0; num_commands],
             raised: 0.0,
+            eased: None,
             held: None,
         }
     }
@@ -110,6 +118,12 @@ impl RejectPipeline {
         }
     }
 
+    /// Lower `command`'s threshold for the next window only, as for the second
+    /// tip of a double while its command window is open.
+    pub fn ease(&mut self, command: u8) {
+        self.eased = Some(command);
+    }
+
     pub fn step(&mut self, softmax: &[f32]) -> Decision {
         for offset in &mut self.offsets {
             *offset *= Self::OFFSET_FADE;
@@ -127,8 +141,13 @@ impl RejectPipeline {
             },
         );
         let headroom = 1.0 - self.tau;
-        let above = reject_score >= self.tau + self.offsets[argmax].max(self.raised) * headroom;
         let command = argmax as u8;
+        let threshold = if self.eased.take() == Some(command) {
+            self.tau * (1.0 - Self::EASE)
+        } else {
+            self.tau + self.offsets[argmax].max(self.raised) * headroom
+        };
+        let above = reject_score >= threshold;
 
         let blocked_by_raise = reject_score < self.tau + self.raised * headroom;
         self.held = (blocked_by_raise && reject_score >= self.tau).then(|| match self.held {
@@ -319,6 +338,19 @@ mod tests {
         latch(&mut pipeline, 0, 0.9);
         rest(&mut pipeline, 1);
         assert_eq!(latch(&mut pipeline, 0, 0.65).wake_state, WakeState::Active);
+    }
+
+    #[test]
+    fn an_eased_command_latches_below_tau_for_one_window_at_a_time() {
+        let mut pipeline = RejectPipeline::new(2, 0.7);
+        for _ in 0..3 {
+            pipeline.ease(0);
+            step(&mut pipeline, 0, 0.62);
+        }
+        assert_eq!(pipeline.vote, VoteState::Active { command: 0 });
+        assert_eq!(step(&mut pipeline, 0, 0.62).wake_state, WakeState::Idle);
+        pipeline.ease(0);
+        assert_eq!(step(&mut pipeline, 1, 0.62).wake_state, WakeState::Idle);
     }
 
     #[test]

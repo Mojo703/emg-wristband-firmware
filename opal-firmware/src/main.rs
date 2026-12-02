@@ -594,6 +594,9 @@ impl App {
         if moving {
             self.pipeline.raise(None, MOTION_RAISE);
         }
+        if let Some(atom) = self.grammar.open_atom() {
+            self.pipeline.ease(atom);
+        }
         let decision = self.pipeline.step(&probabilities);
         if decision.held_back {
             self.on_held_back(decision.argmax);
@@ -638,7 +641,7 @@ impl App {
             return;
         };
         info!("atom {gesture:?} latched");
-        self.notify(GestureEventKind::Atom, gesture, false, None, false);
+        self.notify(GestureEventKind::Atom, gesture, false, None, 0);
         if let Some(command) = self.grammar.latch(atom, onset_us, score) {
             self.issue(command);
         }
@@ -649,7 +652,7 @@ impl App {
             return;
         };
         info!("atom {gesture:?} held back by a raised threshold");
-        self.notify(GestureEventKind::HeldBack, gesture, false, None, false);
+        self.notify(GestureEventKind::HeldBack, gesture, false, None, 0);
     }
 
     fn issue(&mut self, command: Command) {
@@ -663,21 +666,27 @@ impl App {
         let times = if double { "twice" } else { "once" };
         let Some(key) = self.settings.key_for(command) else {
             info!("{gesture:?} {times} is unbound");
-            self.notify(GestureEventKind::Unbound, gesture, double, None, false);
+            self.notify(GestureEventKind::Unbound, gesture, double, None, 0);
             return;
         };
         self.commanded = Some(key);
-        let press = if self.recording.connection.is_some() {
+        let presses = if self.recording.connection.is_some() {
             info!("command while recording, kept off HID: {gesture:?} {times}");
-            false
+            0
         } else if self.practicing() {
             info!("practice command, kept off HID: {gesture:?} {times} -> {key:?}");
-            false
+            0
         } else {
             info!("command: {gesture:?} {times} -> {key:?}");
-            true
+            self.settings.presses_for(key)
         };
-        self.notify(GestureEventKind::Command, gesture, double, Some(key), press);
+        self.notify(
+            GestureEventKind::Command,
+            gesture,
+            double,
+            Some(key),
+            presses,
+        );
     }
 
     fn notify(
@@ -686,7 +695,7 @@ impl App {
         gesture: protocol::CalibrationGesture,
         double: bool,
         key: Option<MediaKey>,
-        press: bool,
+        presses: u8,
     ) {
         if let Some(phone) = self.phone.as_ref() {
             phone.dispatch(GestureNotice {
@@ -694,7 +703,7 @@ impl App {
                 gesture,
                 double,
                 key,
-                press,
+                presses,
             });
         }
     }
