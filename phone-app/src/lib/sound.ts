@@ -25,7 +25,7 @@ export function unlockSound(): void {
   const session = (navigator as AudioSessionNavigator).audioSession;
   if (session !== undefined) session.type = 'ambient';
   context ??= new AudioContext();
-  if (context.state === 'suspended') void context.resume();
+  if (context.state !== 'running') void context.resume();
 }
 
 export function play({ notes, loudness }: Tone): void {

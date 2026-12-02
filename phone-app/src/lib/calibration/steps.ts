@@ -29,10 +29,8 @@ const DOUBLE_WAIT_MS = 1000;
 const MOVE_MS = 500;
 const SNAP_MS = 140;
 const PAUSE_MS = 450;
-/** The loop rests on the starting pose this long before each pass. */
-export const LOOP_LEAD_MS = 900;
-/** After the movement the demo rests, visibly, so a repeat of the loop is never mistaken for part of the gesture. */
-export const LOOP_REST_MS = 1600;
+/** The demo rests on the starting pose this long before it plays. */
+export const LEAD_MS = 900;
 /** Added to the wait button's fill for the time it takes to see the step and react. */
 export const REACTION_MS = 1000;
 
@@ -52,7 +50,7 @@ export function gestureSteps(command: PracticeCommand): Step[] {
 }
 
 export interface DemoPose {
-  /** The step under way: -1 while waiting on the start, `steps.length` while resting after the last. */
+  /** The step under way: -1 while waiting on the start, `steps.length` once the last is over. */
   readonly step: number;
   /** How much of that step's action has happened, 0 to 1. */
   readonly fraction: number;
@@ -64,13 +62,14 @@ export function stepPose(step: Step, elapsedMs: number): { fraction: number; fra
   return { fraction, frame: Math.round(step.fromFrame + (step.toFrame - step.fromFrame) * fraction) };
 }
 
-export function loopMs(steps: readonly Step[]): number {
-  return LOOP_LEAD_MS + steps.reduce((total, step) => total + step.durationMs + step.pauseAfterMs, 0) + LOOP_REST_MS;
+/** How long the whole movement takes to play, once. */
+export function playMs(steps: readonly Step[]): number {
+  return LEAD_MS + steps.reduce((total, step) => total + step.durationMs + step.pauseAfterMs, 0);
 }
 
-/** The demo's pose `elapsedMs` into a loop that repeats every `loopMs`. */
-export function loopPose(steps: readonly Step[], elapsedMs: number): DemoPose {
-  let remaining = (elapsedMs % loopMs(steps)) - LOOP_LEAD_MS;
+/** The demo's pose `elapsedMs` into playing the whole movement once. */
+export function playPose(steps: readonly Step[], elapsedMs: number): DemoPose {
+  let remaining = elapsedMs - LEAD_MS;
   if (remaining < 0) return { step: -1, fraction: 0, frame: 0 };
   for (const [index, step] of steps.entries()) {
     const span = step.durationMs + step.pauseAfterMs;

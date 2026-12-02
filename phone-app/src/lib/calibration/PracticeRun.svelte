@@ -158,13 +158,11 @@
       gesture={view.command.gesture}
       steps={view.steps}
       success={view.succeeded && view.feedback !== null ? feedbackText(view.feedback) : null}
+      onSteps={() => act(() => practice.showSteps())}
     />
-    <!-- Above everything that changes, so they hold their place. -->
+    <!-- Keeps its place whether or not it is offered. -->
     <div class="more">
-      <button onclick={() => act(() => practice.showSteps())}>Step by step</button>
-      {#if view.offersRecalibration}
-        <button onclick={onRecalibrate}>Recalibrate</button>
-      {/if}
+      <button class:away={!view.offersRecalibration} onclick={onRecalibrate}>Recalibrate</button>
     </div>
     <div class="stack status">
       <p class="muted" class:away={view.feedback !== null || view.latchedAt !== null}>Copy the movement when you are ready.</p>
@@ -242,7 +240,6 @@
   }
   .more {
     display: flex;
-    gap: 8px;
   }
   .more button {
     min-height: 36px;
@@ -271,7 +268,12 @@
   .dots {
     display: flex;
     justify-content: center;
-    gap: 6px;
+    gap: 12px;
+  }
+  .dots .progress-dot {
+    width: 22px;
+    height: 22px;
+    border-width: 3px;
   }
   label {
     display: grid;

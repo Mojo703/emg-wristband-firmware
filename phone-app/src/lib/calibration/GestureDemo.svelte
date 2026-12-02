@@ -2,7 +2,7 @@
   import { TIP_FORWARD } from '../band/protocol.ts';
   import forwardFrames from '../../assets/gestures/pole-tip-forward.png';
   import backFrames from '../../assets/gestures/pole-tip-back.png';
-  import { LAST_FRAME, loopPose, stepPose, type DemoPose, type Step, type StepKind } from './steps.ts';
+  import { LAST_FRAME, playMs, playPose, stepPose, type DemoPose, type Step, type StepKind } from './steps.ts';
 
   const {
     gesture,
@@ -10,32 +10,41 @@
     only = null,
     delayMs = 0,
     success = null,
+    onSteps = null,
   }: {
     gesture: number;
     steps: readonly Step[];
-    /** Play this one step once, instead of looping them all. */
+    /** Play this one step, instead of them all. */
     only?: number | null;
     /** How long that one step waits before it starts. */
     delayMs?: number;
     /** Shown over the picture with a tick once the band has it right. */
     success?: string | null;
+    /** Offered over the picture once the movement has played. */
+    onSteps?: (() => void) | null;
   } = $props();
 
   /** How wide each step is drawn. The quick ones stay readable. */
   const WIDTH: Record<StepKind, number> = { move: 4, out: 3, wait: 5, in: 2, neutral: 5 };
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
   let elapsed = $state(0);
+  let replays = $state(0);
 
   // A string, so the animation restarts when what it shows changes and not
   // each time the parent re-renders with the same values.
   const showing = $derived(`${gesture} ${steps.length} ${only}`);
+  // The whole movement plays once and stops, so nobody tries to keep time with it.
+  const lastsMs = $derived(only === null ? playMs(steps) : delayMs + steps[only]!.durationMs);
   $effect(() => {
     void showing;
+    void replays;
+    const lasts = lastsMs;
     elapsed = 0;
+    if (reducedMotion) return;
     const began = performance.now();
     let request = requestAnimationFrame(function advance(now) {
       elapsed = now - began;
-      request = requestAnimationFrame(advance);
+      if (elapsed < lasts) request = requestAnimationFrame(advance);
     });
     return () => cancelAnimationFrame(request);
   });
@@ -43,9 +52,10 @@
   const pose: DemoPose = $derived.by(() => {
     if (only !== null) return { step: only, ...stepPose(steps[only]!, reducedMotion ? Infinity : elapsed - delayMs) };
     // Without motion, show the pose that matters: tilted, fingers out.
-    return reducedMotion ? { step: 2, fraction: 1, frame: LAST_FRAME } : loopPose(steps, elapsed);
+    return reducedMotion ? { step: 2, fraction: 1, frame: LAST_FRAME } : playPose(steps, elapsed);
   });
-  const resting = $derived(pose.step === steps.length);
+  const played = $derived(pose.step === steps.length);
+  const offersSteps = $derived(onSteps !== null && (played || (reducedMotion && only === null)));
 
   const playhead = $derived.by(() => {
     const widths = steps.map((step) => WIDTH[step.kind]);
@@ -57,7 +67,6 @@
 <div class="picture">
   <div
     class="frames"
-    class:resting
     role="img"
     aria-label="A skier from the side, with a close-up of the hand on the pole"
     style:background-image={`url(${gesture === TIP_FORWARD ? forwardFrames : backFrames})`}
@@ -68,8 +77,15 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M7 12.5l3.5 3.5L17 9" /></svg>
       {success}
     </p>
-  {:else if resting}
-    <p class="over">That is the whole movement</p>
+  {:else if played || offersSteps}
+    <div class="over again">
+      {#if played}
+        <button onclick={() => (replays += 1)}>Play again</button>
+      {/if}
+      {#if offersSteps}
+        <button onclick={onSteps}>Step by step</button>
+      {/if}
+    </div>
   {/if}
 </div>
 <!-- The whole gesture is one strip: a double is both halves, joined. -->
@@ -78,14 +94,14 @@
     <li
       class:wait={step.kind === 'wait'}
       class:current={pose.step === index}
-      class:passed={only === null && index < pose.step && !resting}
+      class:passed={only === null && index < pose.step && !played}
       class:second={index === steps.length / 2 && steps.length > 5}
       style:flex-grow={WIDTH[step.kind]}
     >
       {step.short}
     </li>
   {/each}
-  <li class="playhead" aria-hidden="true" class:away={resting} style:left={`calc(${playhead} * (100% - 4px))`}></li>
+  <li class="playhead" aria-hidden="true" class:away={played} style:left={`calc(${playhead} * (100% - 4px))`}></li>
 </ol>
 
 <style>
@@ -99,9 +115,6 @@
     border-radius: 10px;
     background: #ffffff 0 0 / 100% 1300% no-repeat;
   }
-  .frames.resting {
-    opacity: 0.25;
-  }
   .over {
     position: absolute;
     inset: 0;
@@ -110,8 +123,18 @@
     justify-items: center;
     gap: 4px;
     margin: 0;
-    color: var(--muted);
-    font-weight: 500;
+  }
+  /* Along the bottom edge, so the picture stays in view. */
+  .again {
+    grid-auto-flow: column;
+    place-content: end center;
+    gap: 8px;
+    padding-bottom: 8px;
+  }
+  .again button {
+    min-height: 36px;
+    padding: 6px 12px;
+    font-size: 0.9rem;
   }
   .success {
     border-radius: 10px;

@@ -3,6 +3,7 @@
 // wrapping the real settings-service connection instead of the bench one.
 
 import { Band, bluetoothAvailable } from './link.ts';
+import { SimulatedBand } from './simulatedBand.ts';
 import type { BandSettings, CalibrationStatus, GestureEvent, LeadOffSnapshot } from './protocol.ts';
 
 function note(log: string[], message: string): string[] {
@@ -10,8 +11,11 @@ function note(log: string[], message: string): string[] {
   return [...log.slice(-199), `${stamp} ${message}`];
 }
 
+/** The dev server offers a band that needs no radio at `#simulated`. */
+const simulated = import.meta.env.DEV && typeof location !== 'undefined' && location.hash === '#simulated';
+
 class Connection {
-  readonly band = new Band();
+  readonly band: Band = simulated ? new SimulatedBand() : new Band();
   available = $state(true);
   connected = $state(false);
   deviceName = $state('');
@@ -24,7 +28,7 @@ class Connection {
   log = $state<string[]>([]);
 
   constructor() {
-    this.available = bluetoothAvailable();
+    this.available = simulated || bluetoothAvailable();
     this.band.subscribe((event) => {
       switch (event.kind) {
         case 'settings':

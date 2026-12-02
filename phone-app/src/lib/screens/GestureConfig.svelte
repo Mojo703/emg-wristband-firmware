@@ -52,8 +52,9 @@
 
   let assignment = $state<Record<string, string | null>>(Object.fromEntries(TILES.map((tile) => [tile.id, null])));
   let volumeSteps = $state(DEFAULT_VOLUME_STEPS);
-  let dragging = $state<{ command: string; x: number; y: number } | null>(null);
+  let dragging = $state<{ command: string; fromTile: string | null; x: number; y: number } | null>(null);
   let hoverTileId = $state<string | null>(null);
+  let overTray = $state(false);
   // Gestures whose animation failed to load; they fall back to their name.
   let brokenAnimations = $state<readonly number[]>([]);
 
@@ -79,11 +80,12 @@
     return element?.closest<HTMLElement>('[data-tile-id]')?.dataset['tileId'] ?? null;
   }
 
-  function startDrag(event: PointerEvent, command: string): void {
+  function startDrag(event: PointerEvent, command: string, fromTile: string | null = null): void {
     event.preventDefault();
-    dragging = { command, x: event.clientX, y: event.clientY };
+    dragging = { command, fromTile, x: event.clientX, y: event.clientY };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', cancelDrag);
   }
 
   /** Picking a gesture up off a filled box empties it immediately, so
@@ -93,24 +95,39 @@
     const command = assignment[tileId];
     if (command == null) return;
     assignment = { ...assignment, [tileId]: null };
-    startDrag(event, command);
+    startDrag(event, command, tileId);
   }
 
   function onMove(event: PointerEvent): void {
     if (dragging === null) return;
     dragging = { ...dragging, x: event.clientX, y: event.clientY };
     hoverTileId = tileUnderPoint(event.clientX, event.clientY);
+    overTray = document.elementFromPoint(event.clientX, event.clientY)?.closest('.gesture-tray') != null;
   }
 
   function onUp(event: PointerEvent): void {
-    window.removeEventListener('pointermove', onMove);
-    window.removeEventListener('pointerup', onUp);
     const target = tileUnderPoint(event.clientX, event.clientY);
     if (dragging !== null && target !== null && assignment[target] == null) {
       assignment = { ...assignment, [target]: dragging.command };
     }
+    endDrag();
+  }
+
+  /** A drag the browser took away puts the gesture back in the box it left. */
+  function cancelDrag(): void {
+    if (dragging !== null && dragging.fromTile !== null) {
+      assignment = { ...assignment, [dragging.fromTile]: dragging.command };
+    }
+    endDrag();
+  }
+
+  function endDrag(): void {
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+    window.removeEventListener('pointercancel', cancelDrag);
     dragging = null;
     hoverTileId = null;
+    overTray = false;
   }
 
   function clearTile(tileId: string): void {
@@ -165,10 +182,16 @@
     {/each}
   </div>
 
-  <div class="gesture-tray">
-    {#each tray as command (command)}
-      <button type="button" class="gesture-chip" class:lifted={dragging?.command === command} onpointerdown={(event) => startDrag(event, command)}>{@render commandFace(command)}</button>
-    {/each}
+  <div class="gesture-tray-area">
+    <p class="gesture-tray-title">Unused gestures</p>
+    <div class="gesture-tray" class:hover-target={overTray && dragging !== null && dragging.fromTile !== null}>
+      {#each tray as command (command)}
+        <button type="button" class="gesture-chip" class:lifted={dragging?.command === command} onpointerdown={(event) => startDrag(event, command)}>{@render commandFace(command)}</button>
+      {/each}
+      {#if tray.every((command) => dragging?.fromTile != null && dragging.command === command)}
+        <p class="gesture-tray-empty">Drag a gesture here to remove it</p>
+      {/if}
+    </div>
   </div>
 
   <label>

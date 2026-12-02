@@ -85,6 +85,6 @@ export function instructionAt(schedule: Schedule, positionMs: number): string {
   const block = schedule.negatives.find((candidate) => candidate.startMs <= positionMs && positionMs < candidate.endMs);
   if (block !== undefined) return NEGATIVE_KINDS[block.kindIndex]!.instruction;
   const cue = schedule.cues.find((candidate) => candidate.startMs <= positionMs && positionMs < candidate.releaseMs);
-  if (cue !== undefined) return GESTURE_CLASSES[cue.classIndex]!.label;
-  return 'Relax, hold the pole';
+  if (cue !== undefined) return `Tip ${GESTURE_CLASSES[cue.classIndex]!.direction}, fingers out`;
+  return 'Back to neutral, fingers in';
 }

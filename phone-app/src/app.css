@@ -16,6 +16,7 @@
   --negative-pole-plant: #cfd3c2;
   --negative-arm-swing: #d2c7c7;
   --negative-grip-adjust: #c9c3b4;
+  --drop-outline: #aab1bc;
   color-scheme: light dark;
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   font-size: 16px;
@@ -41,6 +42,7 @@
     --negative-pole-plant: #32362b;
     --negative-arm-swing: #362e2e;
     --negative-grip-adjust: #313029;
+    --drop-outline: #6f7785;
   }
 }
 
@@ -376,7 +378,7 @@ pre.log {
   display: grid;
   place-items: center;
   border-radius: 14px;
-  border: 2px dashed var(--line);
+  border: 2px dashed var(--drop-outline);
   background: var(--surface);
   color: var(--navy);
   font-weight: 500;
@@ -408,15 +410,47 @@ pre.log {
   color: var(--text);
 }
 
-/* Gesture tray: a horizontal, swipeable strip of unplaced gestures */
+/* Gesture tray: a horizontal, swipeable strip of unplaced gestures, outlined
+   like the empty boxes and one gesture tall even when it holds none. */
+
+.gesture-tray-area {
+  display: grid;
+  gap: 6px;
+}
+
+.gesture-tray-title {
+  margin: 0;
+  font-size: 0.85rem;
+  font-weight: 500;
+}
 
 .gesture-tray {
+  position: relative;
   display: flex;
+  align-items: center;
   gap: 10px;
   overflow-x: auto;
-  margin-top: 16px;
-  padding: 12px 4px;
-  border-top: 1px solid var(--line);
+  min-height: calc(var(--gesture-box-size) + 24px);
+  padding: 10px;
+  border: 2px dashed var(--drop-outline);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.gesture-tray.hover-target {
+  border-color: var(--good);
+  border-style: solid;
+  background: var(--navy-tint);
+}
+
+.gesture-tray-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  color: var(--muted);
+  pointer-events: none;
 }
 
 .gesture-chip {

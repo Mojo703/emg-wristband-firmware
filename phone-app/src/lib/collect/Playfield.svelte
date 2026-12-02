@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { TIP_BACK, TIP_FORWARD, gestureLabel } from '../band/protocol.ts';
-  import { GESTURE_CLASSES, NEGATIVE_KINDS, laneColor, type Schedule } from './schedule.ts';
+  import { GESTURE_CLASSES, NEGATIVE_KINDS, effortAt, laneArrow, laneColor, laneLabel, type NegativeBlock, type Schedule } from './schedule.ts';
 
   interface Props {
     schedule: Schedule;
@@ -9,6 +8,8 @@
     onFrame: () => void;
     /** One lane per direction, every hold length in it, rather than one per class. */
     lanesByDirection?: boolean;
+    /** Draw the rhythm of a negative block that has one, for the wearer to follow. */
+    paced?: boolean;
   }
 
   interface Lane {
@@ -17,11 +18,11 @@
     readonly color: string;
   }
 
-  let { schedule, position, onFrame, lanesByDirection = false }: Props = $props();
+  let { schedule, position, onFrame, lanesByDirection = false, paced = false }: Props = $props();
 
   const DIRECTION_LANES: readonly Lane[] = (['forward', 'back'] as const).map((direction) => ({
     direction,
-    label: gestureLabel(direction === 'forward' ? TIP_FORWARD : TIP_BACK),
+    label: laneLabel(direction),
     color: laneColor(direction),
   }));
   const laneList = $derived<readonly Lane[]>(lanesByDirection ? DIRECTION_LANES : GESTURE_CLASSES);
@@ -31,6 +32,8 @@
 
   const LOOKAHEAD_MS = 3000;
   const HIT_LINE = 0.78;
+  const PACE_PAST_MS = 1500;
+  const PACE_AHEAD_MS = 4500;
 
   /** Break `text` into lines no wider than `maxWidth` in the context's font. */
   function wrap(context: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
@@ -47,6 +50,48 @@
     }
     lines.push(current);
     return lines;
+  }
+
+  /** The block's movement as a line scrolling under a dot: the dot rises as
+   * the wearer makes the movement and settles as they let go. */
+  function drawPace(context: CanvasRenderingContext2D, block: NegativeBlock, at: number, width: number, hitY: number): void {
+    const left = width * 0.08;
+    const right = width * 0.92;
+    const pixelsPerMs = (right - left) / (PACE_PAST_MS + PACE_AHEAD_MS);
+    const nowX = left + PACE_PAST_MS * pixelsPerMs;
+    const rest = hitY * 0.9;
+    const rise = hitY * 0.18;
+    const yAt = (atMs: number) => rest - effortAt(block, atMs) * rise;
+    const trace = (from: number, to: number) => {
+      context.beginPath();
+      for (let x = from; x <= to; x += 2) context.lineTo(x, yAt(at + (x - nowX) / pixelsPerMs));
+      context.stroke();
+    };
+    context.save();
+    context.lineWidth = 3;
+    context.lineJoin = 'round';
+    context.globalAlpha = 0.3;
+    trace(left, nowX);
+    context.globalAlpha = 1;
+    trace(nowX, right);
+    context.beginPath();
+    context.arc(nowX, yAt(at), 9, 0, 2 * Math.PI);
+    context.fill();
+    context.restore();
+  }
+
+  const ARROWS = { forward: new Path2D(laneArrow('forward')), back: new Path2D(laneArrow('back')) };
+
+  /** A lane's arrow, `size` across and centred on the point. */
+  function drawArrow(context: CanvasRenderingContext2D, direction: 'forward' | 'back', centreX: number, centreY: number, size: number): void {
+    context.save();
+    context.translate(centreX - size / 2, centreY - size / 2);
+    context.scale(size / 24, size / 24);
+    context.lineWidth = 2.5;
+    context.lineCap = 'round';
+    context.lineJoin = 'round';
+    context.stroke(ARROWS[direction]);
+    context.restore();
   }
 
   function draw(context: CanvasRenderingContext2D, width: number, height: number, at: number | null): void {
@@ -111,9 +156,8 @@
     context.textBaseline = 'middle';
     laneList.forEach((gesture, lane) => {
       const centre = lane * laneWidth + laneWidth / 2;
-      context.fillStyle = gesture.color;
-      context.font = `bold ${Math.round(laneWidth * 0.32)}px system-ui`;
-      context.fillText(gesture.direction === 'forward' ? '↑' : '↓', centre, hitY + (height - hitY) * 0.35);
+      context.strokeStyle = gesture.color;
+      drawArrow(context, gesture.direction, centre, hitY + (height - hitY) * 0.35, Math.min(laneWidth * 0.3, 40));
       context.fillStyle = text;
       context.font = `${Math.round(Math.min(laneWidth * 0.13, 16))}px system-ui`;
       context.fillText(gesture.label, centre, hitY + (height - hitY) * 0.75);
@@ -130,6 +174,10 @@
       });
       context.font = `${Math.round(width * 0.06)}px system-ui`;
       context.fillText(`${Math.ceil((current.endMs - at) / 1000)} s`, width / 2, hitY * 0.55);
+      if (paced && NEGATIVE_KINDS[current.kindIndex]!.pace !== null) {
+        context.strokeStyle = text;
+        drawPace(context, current, at, width, hitY);
+      }
     } else if (at === null) {
       context.fillStyle = muted;
       context.font = `${Math.round(width * 0.06)}px system-ui`;

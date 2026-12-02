@@ -27,6 +27,7 @@
   // Practice and Verify play their own outcome sounds; every screen hears the window open.
   $effect(() => {
     document.addEventListener('pointerdown', unlockSound);
+    document.addEventListener('pointerup', unlockSound);
     const unsubscribe = connection.band.subscribe((event) => {
       if (event.kind !== 'gesture') return;
       const { kind } = event.event;
@@ -35,6 +36,7 @@
     });
     return () => {
       document.removeEventListener('pointerdown', unlockSound);
+      document.removeEventListener('pointerup', unlockSound);
       unsubscribe();
     };
   });

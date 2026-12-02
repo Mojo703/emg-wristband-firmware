@@ -1,5 +1,6 @@
 <script lang="ts">
   import { connection } from '../band/connection.svelte.ts';
+  import { browserWithBluetooth } from '../band/link.ts';
 
   const {
     onCalibration,
@@ -17,6 +18,10 @@
     return 'Not connected, tap to connect';
   }
 
+  const elsewhere = window.isSecureContext
+    ? `Open this page in ${browserWithBluetooth(navigator.userAgent, navigator.maxTouchPoints)} to connect.`
+    : 'Open this page over HTTPS to connect.';
+
   function tapStatus(): void {
     if (!connection.connected && connection.busy === null) {
       void connection.connect();
@@ -27,16 +32,21 @@
 <main class="shell">
   <h1 class="title brand-title">Opal</h1>
 
-  <button
-    class="status-pill"
-    class:connected={connection.connected}
-    class:disconnected={!connection.connected}
-    onclick={tapStatus}
-    disabled={connection.connected || connection.busy !== null || !connection.available}
-  >
-    <span class="dot"></span>
-    {statusLabel()}
-  </button>
+  {#if connection.available}
+    <button
+      class="status-pill"
+      class:connected={connection.connected}
+      class:disconnected={!connection.connected}
+      onclick={tapStatus}
+      disabled={connection.connected || connection.busy !== null}
+    >
+      <span class="dot"></span>
+      {statusLabel()}
+    </button>
+  {:else}
+    <p class="status-pill"><span class="dot"></span>No Bluetooth in this browser</p>
+    <p class="elsewhere">{elsewhere}</p>
+  {/if}
 
   {#if connection.connected}
     <p
@@ -56,3 +66,13 @@
     <button class="oval-button" disabled={!connection.connected} onclick={onCollect}>Collect Data</button>
   </nav>
 </main>
+
+<style>
+  p.status-pill {
+    margin: 0;
+  }
+  .elsewhere {
+    margin: 0;
+    text-align: center;
+  }
+</style>

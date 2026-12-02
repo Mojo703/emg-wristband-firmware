@@ -6,6 +6,7 @@
     CALIBRATION_CLASS_LABELS,
     type CalibrationCommand,
     type CalibrationFailure,
+    type CalibrationStatus,
   } from '../band/protocol.ts';
   import {
     CALIBRATION_DURATION_MS,
@@ -18,10 +19,13 @@
   import ContactCheck from '../calibration/ContactCheck.svelte';
   import { contactFromSnapshot, type Contact } from '../calibration/contact.ts';
   import PracticeRun from '../calibration/PracticeRun.svelte';
+  import SoundCheck from '../calibration/SoundCheck.svelte';
   import StepsGuide from '../calibration/StepsGuide.svelte';
   import Playfield from '../collect/Playfield.svelte';
-  import type { Schedule } from '../collect/schedule.ts';
+  import { laneArrow, laneColor, laneLabel, type Schedule } from '../collect/schedule.ts';
   import { ScreenAwake } from '../collect/screenAwake.ts';
+  import poleTipForwardAnimation from '../../assets/gestures/pole-tip-forward.gif';
+  import poleTipBackAnimation from '../../assets/gestures/pole-tip-back.gif';
 
   const { back }: { back: () => void } = $props();
 
@@ -29,6 +33,9 @@
   /** The band runs the excitation for 2 s and pauses the stream around it. */
   const CHECK_EXPECTED_MILLIS = 3500;
   const CHECK_LIMIT_MILLIS = 10_000;
+  const ANSWER_LIMIT_MILLIS = 10_000;
+  /** A fit that recognizes any movement less often than this is a weak one. */
+  const RELIABLE_PERCENT = 95;
   const FAILURES: Record<CalibrationFailure, string> = {
     none: '',
     tooFewRows: 'Not enough of each movement was recorded.',
@@ -39,11 +46,18 @@
     outOfOrder: 'The band lost track of the session. Start again.',
   };
 
+  /** The game's two lanes, left to right, each with its gesture. */
+  const LANES = [
+    { direction: 'forward', animation: poleTipForwardAnimation },
+    { direction: 'back', animation: poleTipBackAnimation },
+  ] as const;
+
   const screen = new ScreenAwake();
   let schedule = $state.raw<Schedule | null>(null);
   let positionMs = $state<number | null>(null);
   let error = $state('');
   let practising = $state(false);
+  let soundChecked = $state(false);
   /** Remembered on this phone, so the guide opens by itself only the first time. */
   const GUIDE_SEEN_KEY = 'opal-steps-guide-seen';
   let guideSeen = $state(localStorage.getItem(GUIDE_SEEN_KEY) !== null);
@@ -54,8 +68,14 @@
   let guidedNow = $state(false);
   /** Set once a run's cues have all gone out, until the next session. */
   let cuesFinished = $state(false);
+  /** Set from Cancel until the next session, so the screen does not wait on the band to leave the old one. */
+  let cancelled = $state(false);
+  let arrived = false;
+  /** A command the band has yet to answer. The screen shows where it leads, not the phase it leaves. */
+  let asked = $state<'begin' | 'fit' | 'save' | null>(null);
+  let statusWhenAsked: CalibrationStatus | null = null;
+  let askedTimer: ReturnType<typeof setTimeout> | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
-  let queue: Promise<void> = Promise.resolve();
 
   let contact = $state.raw<Contact[]>(Array(16).fill(null));
   let checkProgress = $state<number | null>(null);
@@ -66,16 +86,33 @@
   const status = $derived(connection.calibration);
   const phase = $derived(status?.phase ?? 'idle');
   const running = $derived(schedule !== null);
+  const collecting = $derived(phase === 'collecting' && !cancelled && asked !== 'begin');
+  const settling = $derived((phase === 'settling' || asked === 'begin') && !cancelled);
   const ready = $derived(connection.connected && connection.band.calibrates);
+  const unreliable = (percent: number | null | undefined): boolean => percent != null && percent < RELIABLE_PERCENT;
+  const worthRepeating = $derived(status?.accuracyPercent.some(unreliable) ?? false);
 
-  // Writes go one at a time: Web Bluetooth refuses a second while one is out.
   function send(command: CalibrationCommand): void {
-    queue = queue
-      .then(() => connection.band.sendCalibration(command))
-      .catch((failure: unknown) => {
-        error = failure instanceof Error ? failure.message : String(failure);
-      });
+    void connection.band.sendCalibration(command).catch((failure: unknown) => {
+      asked = null;
+      error = failure instanceof Error ? failure.message : String(failure);
+    });
   }
+
+  function ask(kind: 'begin' | 'fit' | 'save'): void {
+    asked = kind;
+    statusWhenAsked = status;
+    if (askedTimer !== null) clearTimeout(askedTimer);
+    askedTimer = setTimeout(() => (asked = null), ANSWER_LIMIT_MILLIS);
+    send({ kind });
+  }
+
+  $effect(() => {
+    if (asked === null || status === statusWhenAsked) return;
+    // A cancel sent just before a begin is answered first, with idle.
+    if (asked === 'begin' && phase !== 'settling' && phase !== 'failed') return;
+    asked = null;
+  });
 
   function finishGuide(): void {
     localStorage.setItem(GUIDE_SEEN_KEY, '1');
@@ -91,8 +128,9 @@
     error = '';
     stopCues();
     cuesFinished = false;
+    cancelled = false;
     screen.hold();
-    send({ kind: 'begin' });
+    ask('begin');
   }
 
   function startCues(): void {
@@ -108,7 +146,7 @@
       if (cursor.done && at >= CALIBRATION_DURATION_MS) {
         cuesFinished = true;
         stopCues();
-        send({ kind: 'fit' });
+        ask('fit');
       }
     }, TICK_MILLIS);
   }
@@ -122,18 +160,22 @@
 
   function cancel(): void {
     stopCues();
+    cancelled = true;
+    asked = null;
     send({ kind: 'cancel' });
   }
+
+  // A session an earlier visit left on the band has no cues coming, so it ends here.
+  $effect(() => {
+    if (!ready || status === null || arrived) return;
+    arrived = true;
+    if (phase === 'settling' || phase === 'collecting') cancel();
+  });
 
   function leave(): void {
     if (running || phase === 'settling' || phase === 'collecting' || phase === 'fitted') cancel();
     back();
   }
-
-  // Settling hands over to collecting on the band's word, not the phone's clock.
-  $effect(() => {
-    if (phase === 'collecting' && status?.failure === 'none' && !running && !cuesFinished) startCues();
-  });
 
   // The band answers a check with a new lead-off snapshot.
   function runCheck(): void {
@@ -151,12 +193,10 @@
         error = "The band didn't answer the contact check. Tap to try again.";
       }
     }, TICK_MILLIS);
-    queue = queue
-      .then(() => connection.band.requestLeadOffSnapshot())
-      .catch((failure: unknown) => {
-        stopCheck();
-        error = failure instanceof Error ? failure.message : String(failure);
-      });
+    void connection.band.requestLeadOffSnapshot().catch((failure: unknown) => {
+      stopCheck();
+      error = failure instanceof Error ? failure.message : String(failure);
+    });
   }
 
   $effect(() => {
@@ -181,6 +221,7 @@
   onDestroy(() => {
     stopCues();
     stopCheck();
+    if (askedTimer !== null) clearTimeout(askedTimer);
   });
 </script>
 
@@ -196,42 +237,72 @@
     <p class="muted">This band's firmware cannot calibrate.</p>
   {:else if running && schedule !== null}
     <p class="instruction">{positionMs === null ? '' : instructionAt(schedule, positionMs)}</p>
-    <Playfield {schedule} position={() => positionMs} onFrame={() => undefined} lanesByDirection />
+    <Playfield {schedule} position={() => positionMs} onFrame={() => undefined} lanesByDirection paced />
     <div class="row">
       <span class="muted">{Math.round((positionMs ?? 0) / 1000)} of {CALIBRATION_DURATION_MS / 1000} s</span>
       <button onclick={cancel}>Cancel</button>
     </div>
-  {:else if phase === 'settling'}
-    <p class="instruction">Hold still</p>
-    <p class="muted">Rest your arm with your hand relaxed on the pole while the band settles.</p>
-    <progress max="100" value={status?.progressPercent ?? 0}></progress>
-    <button onclick={cancel}>Cancel</button>
-  {:else if phase === 'collecting' && status?.failure === 'tooFewRows'}
+  {:else if settling || (collecting && status?.failure === 'none' && !cuesFinished)}
+    <!-- The lanes are read while the band settles. Once it has, it waits here for the first cue. -->
+    <div class="stack instruction">
+      <p class:away={!settling}>Hold still and read on</p>
+      <p class:away={settling}>Ready</p>
+    </div>
+    <progress max="100" value={settling ? (status?.progressPercent ?? 0) : 100}></progress>
+    <p class="muted">Rest your arm, hand relaxed on the pole, while the band settles.</p>
+    <!-- The playfield in small: each lane's block is its gesture, resting on the line. -->
+    <div class="lanes">
+      {#each LANES as lane (lane.direction)}
+        <div class="lane" style:--lane={laneColor(lane.direction)}>
+          <div class="falling"><img src={lane.animation} alt="" /></div>
+          <div class="under">
+            <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path d={laneArrow(lane.direction)} /></svg>
+            {laneLabel(lane.direction)}
+          </div>
+        </div>
+      {/each}
+    </div>
+    <p>Follow the blocks, and keep your arm in a neutral pose when none are active.</p>
+    <div class="row">
+      <button class="oval-button start" disabled={settling} onclick={startCues}>Start</button>
+      <button onclick={cancel}>Cancel</button>
+    </div>
+  {:else if phase === 'fitting' || asked === 'fit'}
+    <p class="instruction">Fitting your model</p>
+    <progress max="100" value={phase === 'fitting' ? (status?.progressPercent ?? 0) : 0}></progress>
+  {:else if collecting && status?.failure === 'tooFewRows'}
     <p>{FAILURES.tooFewRows}</p>
     <div class="row">
       <button class="oval-button" onclick={startCues}>Record more</button>
       <button onclick={cancel}>Cancel</button>
     </div>
-  {:else if phase === 'fitting'}
-    <p class="instruction">Fitting your model</p>
-    <progress max="100" value={status?.progressPercent ?? 0}></progress>
+  {:else if collecting}
+    <p>The band did not start fitting.</p>
+    <div class="row">
+      <button class="oval-button" onclick={() => ask('fit')}>Try again</button>
+      <button onclick={cancel}>Cancel</button>
+    </div>
   {:else if phase === 'fitted' && status !== null}
-    <p>How often the model recognized each movement you recorded:</p>
+    <p class="instruction verdict" class:weak={worthRepeating}>{worthRepeating ? 'Weak calibration' : 'Good calibration'}</p>
     <table>
       <tbody>
         {#each CALIBRATION_CLASS_LABELS as label, index (label)}
           <tr>
             <td>{label}</td>
-            <td>{status.accuracyPercent[index] ?? '–'}%</td>
+            <td class:unreliable={unreliable(status.accuracyPercent[index])}>{status.accuracyPercent[index] ?? '–'}%</td>
             <td class="muted">{status.rows[index] ?? 0} windows</td>
           </tr>
         {/each}
       </tbody>
     </table>
+    <!-- Always takes its line, so the buttons sit in one place for either verdict. -->
+    <p class:away={!worthRepeating}>Start over for more reliable commands.</p>
     <div class="row">
-      <button class="oval-button" onclick={() => send({ kind: 'save' })}>Save</button>
+      <button class="oval-button" disabled={asked === 'save'} onclick={() => ask('save')}>Save</button>
       <button onclick={begin}>Start over</button>
     </div>
+  {:else if phase === 'saved' && practising && !soundChecked}
+    <SoundCheck onHeard={() => (soundChecked = true)} />
   {:else if phase === 'saved' && practising}
     <PracticeRun onDone={back} onRecalibrate={begin} singlesGuided={guidedNow} />
   {:else if phase === 'saved' && !recalibrating}
@@ -278,5 +349,59 @@
   }
   td {
     padding: 0.25rem 0.75rem 0.25rem 0;
+  }
+  .unreliable {
+    color: var(--fair);
+    font-weight: 600;
+  }
+  .verdict {
+    color: var(--good);
+  }
+  .verdict.weak {
+    color: var(--fair);
+  }
+  .start {
+    flex: 1;
+  }
+  .stack p {
+    margin: 0;
+  }
+  .lanes {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+  }
+  .falling {
+    padding: 10px 10px 0;
+  }
+  .lane + .lane .falling {
+    border-left: 1px solid var(--line);
+  }
+  .lanes img {
+    display: block;
+    width: min(100%, 116px);
+    aspect-ratio: 1;
+    margin: 0 auto;
+    object-fit: cover;
+    border: 4px solid var(--lane);
+    border-bottom: 0;
+    border-radius: 6px 6px 0 0;
+  }
+  .under {
+    display: grid;
+    justify-items: center;
+    gap: 2px;
+    padding: 6px 0 10px;
+    border-top: 4px solid var(--text);
+    font-size: 0.9rem;
+  }
+  .under svg {
+    fill: none;
+    stroke: var(--lane);
+    stroke-width: 2.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
   }
 </style>
