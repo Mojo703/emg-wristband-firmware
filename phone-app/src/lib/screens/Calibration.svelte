@@ -278,7 +278,7 @@
       <p class:away={!settling}>Hold still</p>
       <p class:away={settling}>Ready</p>
     </div>
-    <progress max="100" value={settling ? (status?.progressPercent ?? 0) : 100}></progress>
+    <progress max="100" value={!settling ? 100 : phase === 'settling' ? (status?.progressPercent ?? 0) : 0}></progress>
     <p class="muted" class:away={!settling}>Rest your arm, hand relaxed on the pole, until the bar fills.</p>
     <GameDemo />
     <div class="row">

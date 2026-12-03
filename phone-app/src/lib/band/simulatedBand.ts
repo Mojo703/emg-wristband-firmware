@@ -157,11 +157,11 @@ export class SimulatedBand extends Band {
             return;
           }
           this.#accuracyPercent = outcome;
-          this.#enter('fitted');
+          this.#enter('fitted', 100);
         });
         break;
       case 'save':
-        this.#enter('saved');
+        this.#enter('saved', 100);
         break;
       case 'cancel':
         this.#enter('idle');
@@ -193,7 +193,7 @@ export class SimulatedBand extends Band {
     }, TICK_MS);
   }
 
-  /** The band leaves settling's 100% in place while it collects. */
+  /** The band leaves a finished phase's 100% in place: settling's while it collects, the fit's once fitted and saved. */
   #enter(phase: CalibrationPhase, progressPercent = 0): void {
     this.#stopPhaseTimer();
     this.#phase = phase;
