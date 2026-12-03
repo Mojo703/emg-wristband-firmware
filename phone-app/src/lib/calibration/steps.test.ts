@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { LAST_FRAME, LEAD_MS, gestureSteps, playMs, playPose, stepPose } from './steps.ts';
+import { LAST_FRAME, LEAD_MS, RETURN_FRAMES, gestureSteps, playMs, playPose, stepPose } from './steps.ts';
 
 const FORWARD = 2;
 const single = gestureSteps({ gesture: FORWARD, double: false });
@@ -14,10 +14,12 @@ test('a single is five separate actions and a double repeats them', () => {
 });
 
 test('each step starts on the frame the one before it ended on', () => {
+  // Fingers in starts the way back, on the same pose drawn with its arrow reversed.
   for (const [index, step] of single.entries()) {
-    assert.equal(step.fromFrame, index === 0 ? 0 : single[index - 1]!.toFrame);
+    const before = index === 0 ? 0 : single[index - 1]!.toFrame;
+    assert.equal(step.fromFrame, step.kind === 'in' ? RETURN_FRAMES + before : before);
   }
-  assert.equal(single.at(-1)!.toFrame, 0);
+  assert.equal(single.at(-1)!.toFrame, RETURN_FRAMES);
 });
 
 test('the demo rests on the start, then holds still between actions', () => {

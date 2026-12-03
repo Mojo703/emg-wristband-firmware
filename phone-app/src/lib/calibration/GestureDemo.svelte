@@ -2,7 +2,7 @@
   import { TIP_FORWARD } from '../band/protocol.ts';
   import forwardFrames from '../../assets/gestures/pole-tip-forward.png';
   import backFrames from '../../assets/gestures/pole-tip-back.png';
-  import { LAST_FRAME, playMs, playPose, stepPose, type DemoPose, type Step, type StepKind } from './steps.ts';
+  import { FRAME_COUNT, LAST_FRAME, playMs, playPose, stepPose, type DemoPose, type Step, type StepKind } from './steps.ts';
 
   const {
     gesture,
@@ -70,7 +70,7 @@
     role="img"
     aria-label="A skier from the side, with a close-up of the hand on the pole"
     style:background-image={`url(${gesture === TIP_FORWARD ? forwardFrames : backFrames})`}
-    style:background-position-y={`${(pose.frame / LAST_FRAME) * 100}%`}
+    style:background-position-y={`${(pose.frame / (FRAME_COUNT - 1)) * 100}%`}
   ></div>
   {#if success !== null}
     <p class="over success">
@@ -108,12 +108,12 @@
   .picture {
     position: relative;
   }
-  /* One frame tall; the sheet stacks LAST_FRAME + 1 of them. */
+  /* One frame tall; the sheet stacks FRAME_COUNT of them. */
   .frames {
     aspect-ratio: 786 / 440;
     border: 1px solid var(--line);
     border-radius: 10px;
-    background: #ffffff 0 0 / 100% 1300% no-repeat;
+    background: #ffffff 0 0 / 100% 2600% no-repeat;
   }
   .over {
     position: absolute;

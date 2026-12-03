@@ -23,12 +23,17 @@ export interface Step {
  * closed, the rest snap the fingers out. */
 export const LAST_FRAME = 12;
 export const TILTED_FRAME = 9;
+/** The sheet then repeats every pose for the way back, its arrow reversed:
+ * pose `n` returning is frame `RETURN_FRAMES + n`. */
+export const RETURN_FRAMES = LAST_FRAME + 1;
+export const FRAME_COUNT = 2 * RETURN_FRAMES;
 
 const SINGLE_WAIT_MS = 2000;
 const DOUBLE_WAIT_MS = 1000;
 export const MOVE_MS = 500;
 export const SNAP_MS = 140;
-const PAUSE_MS = 450;
+/** The stop after tilting, after the fingers close, and between the halves of a double. */
+const STOP_MS = 150;
 /** The demo rests on the starting pose this long before it plays. */
 export const LEAD_MS = 900;
 /** Added to the wait button's fill for the time it takes to see the step and react. */
@@ -39,14 +44,14 @@ export function gestureSteps(command: PracticeCommand): Step[] {
   const waitMs = command.double ? DOUBLE_WAIT_MS : SINGLE_WAIT_MS;
   const wait = `Wait ${waitMs / 1000} s`;
   const once: Step[] = [
-    { kind: 'move', label: `Tilt hand ${direction}`, short: 'Move', hint: 'Fingers stay closed on the pole. Then stop.', durationMs: MOVE_MS, pauseAfterMs: PAUSE_MS, fromFrame: 0, toFrame: TILTED_FRAME },
+    { kind: 'move', label: `Tilt hand ${direction}`, short: 'Move', hint: 'Fingers stay closed on the pole. Then stop.', durationMs: MOVE_MS, pauseAfterMs: STOP_MS, fromFrame: 0, toFrame: TILTED_FRAME },
     { kind: 'out', label: 'Fingers out', short: 'Out', hint: 'Index and middle finger, straight out, in one quick motion.', durationMs: SNAP_MS, pauseAfterMs: 0, fromFrame: TILTED_FRAME, toFrame: LAST_FRAME },
     { kind: 'wait', label: wait, short: `${waitMs / 1000} s`, hint: 'Keep them out. Nothing else moves.', durationMs: waitMs, pauseAfterMs: 0, fromFrame: LAST_FRAME, toFrame: LAST_FRAME },
-    { kind: 'in', label: 'Fingers in', short: 'In', hint: 'Close them fully on the pole. The pole stays where it is.', durationMs: SNAP_MS, pauseAfterMs: PAUSE_MS, fromFrame: LAST_FRAME, toFrame: TILTED_FRAME },
-    { kind: 'neutral', label: 'Return to neutral', short: 'Neutral', hint: 'Only now, pole upright again.', durationMs: MOVE_MS, pauseAfterMs: 0, fromFrame: TILTED_FRAME, toFrame: 0 },
+    { kind: 'in', label: 'Fingers in', short: 'In', hint: 'Close them fully on the pole. The pole stays where it is.', durationMs: SNAP_MS, pauseAfterMs: STOP_MS, fromFrame: RETURN_FRAMES + LAST_FRAME, toFrame: RETURN_FRAMES + TILTED_FRAME },
+    { kind: 'neutral', label: 'Return to neutral', short: 'Neutral', hint: 'Only now, pole upright again.', durationMs: MOVE_MS, pauseAfterMs: 0, fromFrame: RETURN_FRAMES + TILTED_FRAME, toFrame: RETURN_FRAMES },
   ];
   // In a double, the first return to neutral also ends in a stop.
-  return command.double ? [...once.slice(0, -1), { ...once.at(-1)!, pauseAfterMs: PAUSE_MS }, ...once] : once;
+  return command.double ? [...once.slice(0, -1), { ...once.at(-1)!, pauseAfterMs: STOP_MS }, ...once] : once;
 }
 
 export interface DemoPose {

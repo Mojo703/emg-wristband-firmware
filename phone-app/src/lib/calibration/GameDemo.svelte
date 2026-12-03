@@ -6,7 +6,7 @@
   import backFrames from '../../assets/gestures/pole-tip-back.png';
   import Playfield from '../collect/Playfield.svelte';
   import { DEMO_MS, DEMO_SCHEDULE, handPose } from './gameDemo.ts';
-  import { LAST_FRAME } from './steps.ts';
+  import { FRAME_COUNT } from './steps.ts';
 
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
   let playedFrom = $state<number | null>(null);
@@ -40,7 +40,7 @@
       role="img"
       aria-label="A skier from the side with a close-up of the hand, making each block's gesture as the block reaches the line"
       style:background-image={`url(${pose.direction === 'forward' ? forwardFrames : backFrames})`}
-      style:background-position-y={`${(pose.frame / LAST_FRAME) * 100}%`}
+      style:background-position-y={`${(pose.frame / (FRAME_COUNT - 1)) * 100}%`}
     ></div>
   </div>
   {#if playedFrom === null && !reducedMotion}
@@ -65,14 +65,14 @@
   .example.waiting {
     opacity: 0.35;
   }
-  /* One frame tall; the sheet stacks LAST_FRAME + 1 of them. */
+  /* One frame tall; the sheet stacks FRAME_COUNT of them. */
   .hand {
     width: 56%;
     aspect-ratio: 786 / 440;
     justify-self: center;
     border: 1px solid var(--line);
     border-radius: 10px;
-    background: #ffffff 0 0 / 100% 1300% no-repeat;
+    background: #ffffff 0 0 / 100% 2600% no-repeat;
   }
   /* Filled like the app's main buttons, and drawn above the faded example. */
   .watch {
