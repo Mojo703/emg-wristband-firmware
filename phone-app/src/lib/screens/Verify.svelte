@@ -11,7 +11,6 @@
     VERIFY_SEED,
     Verification,
     clearRuns,
-    listedRuns,
     loadRuns,
     sameCommand,
     saveRun,
@@ -27,7 +26,7 @@
   const percent = (fraction: number | null): string => (fraction === null ? '--' : `${Math.round(fraction * 100)}%`);
 
   let wearer = $state('');
-  let runs = $state(listedRuns(loadRuns()));
+  let runs = $state(loadRuns());
   let shown = $state<VerifyRecord | null>(null);
   let verification: Verification | null = null;
   let record: VerifyRecord | null = null;
@@ -83,7 +82,7 @@
     if (changed || (verification.finished && !record.finished)) {
       record = { ...record, attempts: [...verification.attempts], strays: verification.strays, finished: verification.finished };
       saveRun(record);
-      runs = listedRuns(loadRuns());
+      runs = loadRuns();
     }
     if (verification.finished) {
       shown = record;
@@ -111,7 +110,7 @@
       strays: 0,
     };
     saveRun(record);
-    runs = listedRuns(loadRuns());
+    runs = loadRuns();
     unsubscribe = connection.band.subscribe((event) => {
       if (event.kind === 'gesture' && verification !== null) {
         verification.receive(event.event, performance.now());

@@ -184,10 +184,3 @@ export function saveRun(record: VerifyRecord, storage: Pick<Storage, 'getItem' |
 export function clearRuns(storage: Pick<Storage, 'removeItem'> = localStorage): void {
   storage.removeItem(RUNS_KEY);
 }
-
-/** Temporary: testers' phones hold runs from earlier builds, and the list leaves those out. */
-const LISTED_FROM = new Date(2026, 11, 3);
-
-export function listedRuns(runs: readonly VerifyRecord[], from: Date = LISTED_FROM): VerifyRecord[] {
-  return runs.filter((run) => new Date(run.startedAt) >= from);
-}
